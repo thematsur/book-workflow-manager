@@ -13,7 +13,7 @@ class UpdateTests(unittest.TestCase):
     def setUp(self):
         self.commit="a"*40
         self.files={name:name.encode() for name in updater.FILES}
-        self.m={"version":"1.3.0","commit":self.commit,"files":{k:hashlib.sha256(v).hexdigest() for k,v in self.files.items()}}
+        self.m={"version":"1.4.0","commit":self.commit,"files":{k:hashlib.sha256(v).hexdigest() for k,v in self.files.items()}}
     def download(self,path,limit):
         if path=="main/release.json":return json.dumps(self.m).encode()
         return next(v for k,v in self.files.items() if Path(k).name==path.split("/",1)[1])

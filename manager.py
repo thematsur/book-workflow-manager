@@ -26,9 +26,9 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 LANGS = {
- "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
+ "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
  "ru": ("ru", "rus", "русский", "русские", "русский язык", "russian", "рус", "rusca", "rus dili"),
  "tr": ("tr", "tur", "türkçe", "türk", "türk dili", "turkish", "турецкий", "турецкие", "turkish language"),
  "en": ("en", "eng", "english", "английский", "английские", "ingilis", "ingilis dili", "англ", "ingilizce"),
@@ -94,49 +94,113 @@ def file_matches(folder):
                     break
     return groups
 
+def same_name(a,b):
+    return unicodedata.normalize("NFC",a)==unicodedata.normalize("NFC",b)
+
 def choose_file(folder, paths):
     if not paths: return None
-    exact = [p for p in paths if norm(p.stem)==norm(folder.name)]
-    return exact[0] if len(exact)==1 else (paths[0] if len(paths)==1 else None)
+    exact = [p for p in paths if same_name(p.stem,folder.name)]
+    if len(exact)==1: return exact[0]
+    similar = [p for p in paths if norm(p.stem)==norm(folder.name)]
+    return similar[0] if len(similar)==1 else (paths[0] if len(paths)==1 else None)
 
-def file_info(folder, p, deep=False):
-    size = p.stat().st_size
-    issue = "" if size else "Пустой файл"
-    if deep and size:
+VALIDATION_VERSION=1
+class ValidationCache:
+    """Only diagnostics, never book content, are kept in the local catalog."""
+    def __init__(self,db):
+        self.db=db
+        self.entries={r["path"]:(r["stamp"],r["result"]) for r in db.execute("SELECT path,stamp,result FROM validation_cache")}
+        self.changes=[]
+        self.seen=set()
+    def check(self,p,st):
+        key=str(p)
+        stamp=":".join(map(str,(VALIDATION_VERSION,st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)))
+        self.seen.add(key)
+        prior=self.entries.get(key)
+        if prior and prior[0]==stamp:
+            try: return json.loads(prior[1])
+            except (ValueError,TypeError): pass
+        result=inspect_file(p,st.st_size)
+        value=json.dumps(result,ensure_ascii=False)
+        self.entries[key]=(stamp,value)
+        self.changes.append((key,stamp,value))
+        return result
+    def finish(self,prune=False):
+        if not self.changes and not prune:return
+        with self.db:
+            self.db.executemany("INSERT INTO validation_cache(path,stamp,result) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,result=excluded.result",self.changes)
+            if prune:
+                self.db.executemany("DELETE FROM validation_cache WHERE path=?",((key,) for key in self.entries.keys()-self.seen))
+
+def inspect_file(p,size):
+    """Bounded format checks; not a full document renderer or forensic validator."""
+    issue=""
+    epub_check=None
+    ext=p.suffix.lower()
+    if not size: issue="Пустой файл"
+    else:
         try:
-            with p.open("rb") as f: sig=f.read(32)
-            if p.suffix.lower()==".pdf" and not sig.startswith(b"%PDF-"): issue="Не обнаружен заголовок PDF"
-            elif p.suffix.lower()==".doc" and not sig.startswith(bytes.fromhex("D0CF11E0A1B11AE1")): issue="Необычный заголовок DOC"
-            elif p.suffix.lower()==".docx":
+            with p.open("rb") as f:
+                sig=f.read(2048)
+                if ext==".pdf":
+                    # Some readable PDF generators insert whitespace or BOM before the header.
+                    if not re.search(rb"%PDF-[0-9]+\.[0-9]+",sig[:1024]):
+                        issue="Не обнаружен заголовок PDF"
+                    else:
+                        f.seek(max(0,size-65536))
+                        if b"%%EOF" not in f.read(65536): issue="Не найден завершающий маркер PDF"
+                elif ext==".doc" and not sig.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
+                    issue="Необычный заголовок DOC"
+                elif ext==".jpg" or ext==".jpeg":
+                    if not sig.startswith(b"\xff\xd8\xff"): issue="Не обнаружена сигнатура JPEG"
+                elif ext==".png" and (not sig.startswith(b"\x89PNG\r\n\x1a\n") or sig[12:16]!=b"IHDR"):
+                    issue="Не обнаружена сигнатура PNG"
+            if ext==".docx":
                 with zipfile.ZipFile(p) as z:
                     if "word/document.xml" not in z.namelist(): issue="DOCX не содержит word/document.xml"
-            elif p.suffix.lower()==".epub":
-                with zipfile.ZipFile(p) as z: epub_package(z)
-            elif p.suffix.lower() in (".jpg",".jpeg") and not sig.startswith(b"\xff\xd8\xff"): issue="Не обнаружена сигнатура JPEG"
-            elif p.suffix.lower()==".png" and not sig.startswith(b"\x89PNG\r\n\x1a\n"): issue="Не обнаружена сигнатура PNG"
-        except Exception as e:
+                    elif z.getinfo("word/document.xml").file_size<=2*1024*1024:
+                        ET.fromstring(z.read("word/document.xml"))
+            elif ext==".epub":
+                epub_check=epub_info(p)
+                if epub_check.get("error"): issue="Не удалось прочитать структуру EPUB: "+epub_check["error"]
+                elif not epub_check.get("cover"): issue="В EPUB не обнаружена обозначенная обложка"
+            elif ext==".txt":
+                if size>MAX_TEXT: issue="TXT слишком большой для встроенного редактора."
+                elif not p.read_text(encoding="utf-8-sig").strip(): issue="Описание пустое"
+        except UnicodeDecodeError:
+            issue="TXT не в UTF-8. Откройте исходный файл в редакторе."
+        except (OSError,ValueError,zipfile.BadZipFile,ET.ParseError,RuntimeError,KeyError) as e:
             issue="Не удалось прочитать структуру файла: "+str(e)
-    return {"name":p.name,"size":size,"modified":p.stat().st_mtime_ns,"issue":issue,"canonical": norm(p.stem)==norm(folder.name)}
+    return {"issue":issue,"epubCheck":epub_check}
 
-def book_record(root, folder, deep=False):
+def file_info(folder,p,deep=False,cache=None):
+    st=p.stat()
+    result=cache.check(p,st) if cache is not None else inspect_file(p,st.st_size) if deep else {"issue":"" if st.st_size else "Пустой файл","epubCheck":None}
+    return {"name":p.name,"size":st.st_size,"modified":st.st_mtime_ns,
+            "issue":result["issue"],"epubCheck":result.get("epubCheck"),"canonical":same_name(p.stem,folder.name)}
+
+def book_record(root, folder, deep=False,cache=None):
     rel = folder.relative_to(root)
     lang, cat, folder_name = rel.parts
     title, author = split_name(folder_name)
     groups = file_matches(folder)
     files, alternatives, warnings = {},{},[]
+    if not author: warnings.append("Автор не указан в названии папки")
     for k, paths in groups.items():
         chosen = choose_file(folder,paths)
-        files[k] = file_info(folder,chosen,deep) if chosen else None
+        files[k] = file_info(folder,chosen,deep,cache) if chosen else None
         alternatives[k] = [p.name for p in paths]
         if len(paths)>1: warnings.append(k.upper()+": несколько файлов")
+        if not paths and k in REQUIRED: warnings.append(k.upper()+": обязательный файл отсутствует")
         if chosen and files[k]["issue"]: warnings.append(k.upper()+": "+files[k]["issue"])
-        if chosen and not files[k]["canonical"]: warnings.append(k.upper()+": имя отличается от папки")
+        if any(not same_name(p.stem,folder_name) for p in paths): warnings.append(k.upper()+": имя отличается от папки")
     present=sum(1 for k in REQUIRED if files[k] and files[k]["size"]>0)
     st=folder.stat()
     return {"path":str(rel),"id":str(st.st_dev)+":"+str(st.st_ino),"folder":folder_name,
             "title":title,"author":author,"language":lang,"languageCode":lang_code(lang),
             "category":cat,"files":files,"alternatives":alternatives,"warnings":warnings,
-            "present":present,"total":len(REQUIRED),"progress":round(100*present/len(REQUIRED)),"modified":st.st_mtime}
+            "present":present,"total":len(REQUIRED),"progress":round(100*present/len(REQUIRED)),"modified":st.st_mtime,
+            "epubCheck":files["epub"].get("epubCheck") if files.get("epub") else None}
 
 def catalog_state(data_dir):
     data_dir.mkdir(parents=True,exist_ok=True)
@@ -146,6 +210,7 @@ def catalog_state(data_dir):
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS book_state(id TEXT PRIMARY KEY, priority TEXT NOT NULL DEFAULT 'normal', online_id TEXT);
       CREATE TABLE IF NOT EXISTS online_books(id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL, language TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS validation_cache(path TEXT PRIMARY KEY, stamp TEXT NOT NULL, result TEXT NOT NULL);
     """)
     return db
 
@@ -228,7 +293,7 @@ def scan(db):
     root=root_of(db)
     states={r["id"]:dict(r) for r in db.execute("SELECT * FROM book_state")}
     idx=online_index(db); synced=get_setting(db,"last_sync")
-    books=[]; hierarchy=[]; errors=[]
+    books=[]; hierarchy=[]; errors=[];cache=ValidationCache(db)
     for lang in subdirs(root):
         categories=[]
         for cat in subdirs(lang):
@@ -236,13 +301,14 @@ def scan(db):
             for folder in subdirs(cat):
                 if folder.name.lower().endswith("_kc"): continue
                 try:
-                    b=book_record(root,folder)
+                    b=book_record(root,folder,cache=cache)
                     state=states.get(b["id"],{})
                     b["priority"]=state.get("priority","normal")
                     b["online"]=online_status(b,state,idx,synced)
                     books.append(b)
                 except (OSError,ManagerError) as e: errors.append(str(e))
         hierarchy.append({"name":lang.name,"categories":categories})
+    cache.finish(prune=not errors)
     counts={}
     for b in books:
         key=(b["languageCode"],norm(b["title"]),norm(b["author"]))
@@ -254,7 +320,11 @@ def scan(db):
 
 def get_book(db,rel,deep=False):
     root=root_of(db); folder=locate(root,rel)
-    return root,folder,book_record(root,folder,deep)
+    if not deep: return root,folder,book_record(root,folder)
+    cache=ValidationCache(db)
+    book=book_record(root,folder,cache=cache)
+    cache.finish()
+    return root,folder,book
 
 def selected_file(folder,kind):
     if kind not in FORMATS: raise ManagerError("Неизвестный тип файла.")
@@ -636,7 +706,6 @@ def dispatch(db,a):
     if action=="detail":
         description,warning=read_description(folder)
         b["description"]=description;b["descriptionWarning"]=warning
-        b["epubCheck"]=epub_info(selected_file(folder,"epub")) if b["files"]["epub"] else None
         state=db.execute("SELECT * FROM book_state WHERE id=?",(b["id"],)).fetchone()
         return {"book":b}
     if action=="open_folder": return {"openPath":str(folder)}
@@ -668,6 +737,7 @@ def localized_result(result,language):
     def book(b):
         for f in b.get("files",{}).values():
             if f and f.get("issue"): f["issue"]=translate(f["issue"],language)
+            if f and f.get("epubCheck") and f["epubCheck"].get("error"): f["epubCheck"]["error"]=translate(f["epubCheck"]["error"],language)
         b["warnings"]=[translate(x,language) for x in b.get("warnings",[])]
         if b.get("descriptionWarning"): b["descriptionWarning"]=translate(b["descriptionWarning"],language)
         if b.get("epubCheck") and b["epubCheck"].get("error"): b["epubCheck"]["error"]=translate(b["epubCheck"]["error"],language)

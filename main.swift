@@ -43,24 +43,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         NSApp.activate(ignoringOtherApps: true)
         loadPage()
     }
+    // All commands live in the native macOS menu bar, not in the library sidebar.
     func buildMenu() {
         let menu = NSMenu()
-        let appItem = NSMenuItem()
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: t("Выйти из Book Workflow Manager"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = appMenu
-        menu.addItem(appItem)
-        let editItem = NSMenuItem()
-        let edit = NSMenu(title: t("Правка"))
-        edit.addItem(withTitle: t("Отменить"), action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: t("Повторить"), action: Selector(("redo:")), keyEquivalent: "Z")
-        edit.addItem(withTitle: t("Вырезать"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: t("Копировать"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: t("Вставить"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: t("Выделить всё"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editItem.submenu = edit
-        menu.addItem(editItem)
-        NSApp.mainMenu = menu
+        func submenu(_ title:String) -> NSMenu {
+            let item=NSMenuItem(title:title,action:nil,keyEquivalent:"")
+            let sub=NSMenu(title:title)
+            item.submenu=sub
+            menu.addItem(item)
+            return sub
+        }
+        func command(_ sub:NSMenu,_ title:String,_ identifier:String,_ key:String="") {
+            let item=NSMenuItem(title:t(title),action:#selector(nativeMenuAction(_:)),keyEquivalent:key)
+            item.target=self
+            item.representedObject=identifier
+            sub.addItem(item)
+        }
+        let appMenu=submenu("Book Workflow Manager")
+        command(appMenu,"О программе","about")
+        command(appMenu,"Проверить обновления","update")
+        appMenu.addItem(NSMenuItem.separator())
+        appMenu.addItem(withTitle:t("Выйти из Book Workflow Manager"),action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        let file=submenu(t("Файл"))
+        command(file,"Добавить книгу","add","n")
+        command(file,"Выбрать папку библиотеки","choose","o")
+        file.addItem(NSMenuItem.separator())
+        command(file,"Экспорт сведений","export")
+        command(file,"Импорт сведений","import")
+        let edit=submenu(t("Правка"))
+        edit.addItem(withTitle:t("Отменить"),action:Selector(("undo:")),keyEquivalent:"z")
+        edit.addItem(withTitle:t("Повторить"),action:Selector(("redo:")),keyEquivalent:"Z")
+        edit.addItem(withTitle:t("Вырезать"),action:#selector(NSText.cut(_:)),keyEquivalent:"x")
+        edit.addItem(withTitle:t("Копировать"),action:#selector(NSText.copy(_:)),keyEquivalent:"c")
+        edit.addItem(withTitle:t("Вставить"),action:#selector(NSText.paste(_:)),keyEquivalent:"v")
+        edit.addItem(withTitle:t("Выделить всё"),action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
+        let catalog=submenu(t("Каталог"))
+        command(catalog,"Обновить каталог","refresh","r")
+        command(catalog,"Добавить язык или категорию","hierarchy")
+        command(catalog,"Синхронизировать","sync")
+        let settings=submenu(t("Настройки"))
+        command(settings,"Выбрать папку библиотеки","choose")
+        command(settings,"Интеграции","integrations")
+        command(settings,"Обязательные форматы","formats")
+        command(settings,"Язык интерфейса","language")
+        command(settings,"Оформление","theme")
+        let help=submenu(t("Помощь"))
+        command(help,"Проверить обновления","update")
+        command(help,"Репозиторий GitHub","github")
+        command(help,"О программе","about")
+        NSApp.mainMenu=menu
+        NSApp.helpMenu=help
+    }
+    @objc func nativeMenuAction(_ sender:NSMenuItem) {
+        guard let identifier=sender.representedObject as? String else { return }
+        if identifier=="github" {
+            if let url=URL(string:"https://github.com/thematsur/book-workflow-manager") { NSWorkspace.shared.open(url) }
+            return
+        }
+        // Serialize the fixed command name rather than injecting user-controlled source.
+        guard let json=try? JSONSerialization.data(withJSONObject:[identifier],options:[]),
+              let argument=String(data:json,encoding:.utf8) else { return }
+        web?.evaluateJavaScript("window.nativeMenu && window.nativeMenu.apply(null, \(argument))",completionHandler:nil)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
