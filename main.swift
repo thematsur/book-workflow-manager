@@ -1,0 +1,189 @@
+import Cocoa
+import WebKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate {
+    var window: NSWindow!
+    var web: WKWebView!
+    var language: String = "en"
+    lazy var translations: [String:[String:String]] = {
+        guard let url = Bundle.main.url(forResource:"translations",withExtension:"json"),
+              let data = try? Data(contentsOf:url),
+              let all = try? JSONSerialization.jsonObject(with:data) as? [String:[String:String]] else { return [:] }
+        return all
+    }()
+    func t(_ value:String) -> String { translations[language]?[value] ?? value }
+    func loadPage() {
+        if let page = Bundle.main.url(forResource:"index-"+language,withExtension:"html") {
+            web.loadFileURL(page,allowingReadAccessTo:page.deletingLastPathComponent())
+        }
+    }
+    let worker = DispatchQueue(label: "org.bookworkflow.manager.worker", qos: .userInitiated)
+    var dataURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Book Workflow Manager", isDirectory: true)
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        let preferred = UserDefaults.standard.string(forKey:"uiLanguage") ?? (FileManager.default.fileExists(atPath:dataURL.appendingPathComponent("catalog.sqlite3").path) ? "ru" : String(Locale.preferredLanguages.first?.prefix(2) ?? "en"))
+        language = ["ru","en","az","tr"].contains(preferred) ? preferred : "en"
+        buildMenu()
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(self, name: "bookWorkflow")
+        web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = self
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1260, height: 780),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        window.title = "Book Workflow Manager"
+        window.minSize = NSSize(width: 900, height: 560)
+        window.contentView = web
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        loadPage()
+    }
+    func buildMenu() {
+        let menu = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: t("Выйти из Book Workflow Manager"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        menu.addItem(appItem)
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: t("Правка"))
+        edit.addItem(withTitle: t("Отменить"), action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: t("Повторить"), action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(withTitle: t("Вырезать"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: t("Копировать"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: t("Вставить"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: t("Выделить всё"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        menu.addItem(editItem)
+        NSApp.mainMenu = menu
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let url = navigationAction.request.url
+        let bundled = Bundle.main.url(forResource: "index-"+language, withExtension: "html")
+        decisionHandler(url?.isFileURL == true && url?.standardizedFileURL == bundled?.standardizedFileURL ? .allow : .cancel)
+    }
+    func respond(_ id: String, _ payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [id, payload], options: []),
+              let json = String(data: data, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.nativeResponse.apply(null, \(json))", completionHandler: nil)
+    }
+    func failure(_ id: String, _ message: String) { respond(id, ["ok": false, "error": message]) }
+
+    func backend(_ body: [String: Any]) throws -> [String: Any] {
+        guard let script = Bundle.main.url(forResource: "manager", withExtension: "py"),
+              let pythonFile = Bundle.main.url(forResource: "python-path", withExtension: "txt") else {
+            throw NSError(domain: "BookWorkflow", code: 10, userInfo: [NSLocalizedDescriptionKey:t("Не найден модуль обработки файлов.")])
+        }
+        let python = try String(contentsOf: pythonFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard FileManager.default.isExecutableFile(atPath: python) else {
+            throw NSError(domain:"BookWorkflow",code:11,userInfo:[NSLocalizedDescriptionKey:t("Python 3 не найден. Повторите установку.")])
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: python)
+        process.arguments = ["-B", script.path, dataURL.path]
+        var environment = ProcessInfo.processInfo.environment
+        environment["PYTHONIOENCODING"] = "UTF-8"
+        process.environment = environment
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle(forWritingAtPath: "/dev/null")
+        let data = try JSONSerialization.data(withJSONObject: body, options: [])
+        try process.run()
+        input.fileHandleForWriting.write(data)
+        input.fileHandleForWriting.closeFile()
+        let result = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard let response = try JSONSerialization.jsonObject(with: result, options: []) as? [String:Any] else {
+            throw NSError(domain:"BookWorkflow",code:12,userInfo:[NSLocalizedDescriptionKey:t("Модуль обработки вернул неверный ответ.")])
+        }
+        return response
+    }
+    func dispatchBackend(_ id: String, _ body: [String: Any]) {
+        worker.async {
+            do {
+                var enriched = body
+                enriched["uiLanguage"] = self.language
+                let response = try self.backend(enriched)
+                DispatchQueue.main.async {
+                    var result = response
+                    if let path = result["installPath"] as? String, (result["ok"] as? Bool) == true {
+                        if NSWorkspace.shared.open(URL(fileURLWithPath:path)) {
+                            self.respond(id, result)
+                            NSApp.terminate(nil)
+                            return
+                        }
+                        result = ["ok":false,"error":self.t("Открыть установщик не удалось.")]
+                    }
+                    if let path = result["openPath"] as? String, (result["ok"] as? Bool) == true {
+                        if !NSWorkspace.shared.open(URL(fileURLWithPath:path)) {
+                            result = ["ok":false,"error":self.t("Не удалось открыть файл или папку.")]
+                        }
+                    }
+                    self.respond(id,result)
+                }
+            } catch {
+                DispatchQueue.main.async { self.failure(id,error.localizedDescription) }
+            }
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let body=message.body as? [String:Any],
+              let id=body["id"] as? String, let action=body["action"] as? String else { return }
+        switch action {
+        case "set_language":
+            guard let next=body["language"] as? String, ["ru","en","az","tr"].contains(next) else { return }
+            language=next
+            UserDefaults.standard.set(next,forKey:"uiLanguage")
+            respond(id,["ok":true])
+            buildMenu()
+            loadPage()
+        case "choose_root":
+            let panel=NSOpenPanel()
+            panel.title=t("Выберите общую папку с папками языков")
+            panel.canChooseDirectories=true; panel.canChooseFiles=false; panel.allowsMultipleSelection=false
+            if panel.runModal() == .OK, let url=panel.url {
+                dispatchBackend(id,["action":"set_root","source":url.path])
+            } else { respond(id,["ok":true,"cancelled":true]) }
+        case "choose_file":
+            let types:[String:[String]]=["pdf":["pdf"],"docx":["docx","doc"],"epub":["epub"],"jpg":["jpg","jpeg"],"png":["png"],"txt":["txt"]]
+            guard let kind=body["kind"] as? String, kind.range(of:"^[a-z0-9]{1,10}$",options:.regularExpression) != nil else { failure(id,t("Неизвестный формат.")); return }
+            let panel=NSOpenPanel()
+            panel.title=t("Выберите готовый файл")
+            panel.canChooseDirectories=false; panel.canChooseFiles=true; panel.allowsMultipleSelection=false
+            panel.allowedFileTypes=types[kind] ?? [kind]
+            if panel.runModal() == .OK, let url=panel.url { respond(id,["ok":true,"source":url.path,"name":url.lastPathComponent]) }
+            else { respond(id,["ok":true,"cancelled":true]) }
+        case "choose_backup":
+            let panel=NSOpenPanel()
+            panel.title=t("Выберите резервную копию сведений")
+            panel.canChooseDirectories=false; panel.canChooseFiles=true; panel.allowsMultipleSelection=false
+            panel.allowedFileTypes=["json"]
+            if panel.runModal() == .OK, let url=panel.url { respond(id,["ok":true,"source":url.path]) }
+            else { respond(id,["ok":true,"cancelled":true]) }
+        case "save_backup":
+            guard let text=body["text"] as? String, let bytes=text.data(using:.utf8) else { failure(id,t("Нет данных."));return }
+            let panel=NSSavePanel()
+            panel.title=t("Сохранить резервную копию сведений каталога")
+            panel.nameFieldStringValue="Book Workflow Manager backup.json"
+            panel.allowedFileTypes=["json"]
+            if panel.runModal() == .OK,let url=panel.url {
+                do { try bytes.write(to:url,options:.atomic); respond(id,["ok":true,"saved":true]) }
+                catch { failure(id,error.localizedDescription) }
+            } else { respond(id,["ok":true,"saved":false]) }
+        default: dispatchBackend(id,body)
+        }
+    }
+}
+let delegate = AppDelegate()
+let app = NSApplication.shared
+app.delegate = delegate
+app.run()

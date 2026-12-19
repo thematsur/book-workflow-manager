@@ -1,0 +1,70 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+ROOT="$PWD"
+SRC="$ROOT/Source"
+TEST="$ROOT/Tests"
+if [[ ! -d "$SRC" ]]; then SRC="$ROOT"; TEST="$ROOT"; fi
+DEST="$HOME/Applications/Book Workflow Manager.app"
+finish() {
+  echo
+  if [[ -t 0 ]]; then read -r -p "Нажмите Enter, чтобы закрыть окно..." unused || true; fi
+}
+trap 'code=$?; if [[ $code != 0 ]]; then echo "Установка не завершена (код $code). Прочитайте сообщения выше."; fi; finish' EXIT
+if [[ "$(uname -s)" != Darwin ]]; then
+  echo "Этот установщик предназначен для macOS."; exit 1
+fi
+echo "Book Workflow Manager 1.2 — установка"
+if ! /usr/bin/xcode-select -p >/dev/null 2>&1 || ! /usr/bin/xcrun --find swiftc >/dev/null 2>&1; then
+  echo "Для одноразовой сборки нужны бесплатные Apple Command Line Tools."
+  echo "Установите их в системном окне, затем повторно запустите Install.command."
+  /usr/bin/xcode-select --install || true
+  exit 0
+fi
+PYTHON=""
+for candidate in "$(command -v python3 || true)" /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3; do
+  if [[ -n "$candidate" && -x "$candidate" ]] && "$candidate" -c 'import sys, sqlite3, zipfile, xml.etree.ElementTree; assert sys.version_info >= (3,7); assert sqlite3.sqlite_version_info >= (3,24,0)' >/dev/null 2>&1; then
+    PYTHON="$candidate"; break
+  fi
+done
+if [[ -z "$PYTHON" ]]; then
+  echo "Требуется Python 3.7+ с поддержкой SQLite 3.24+. Обычно он доступен после установки Command Line Tools."
+  echo "Если его нет, установите совместимый Python 3 с python.org и повторите установку."
+  exit 1
+fi
+for attempt in {1..15}; do
+  if ! /usr/bin/pgrep -x BookWorkflowManager >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+if /usr/bin/pgrep -x BookWorkflowManager >/dev/null 2>&1; then
+  echo "Закройте ранее запущенный Book Workflow Manager, затем повторите установку."; exit 1
+fi
+ARCH="$(/usr/bin/uname -m)"
+if [[ "$ARCH" = arm64 ]]; then MIN=11.0; else MIN=10.15; fi
+export MACOSX_DEPLOYMENT_TARGET="$MIN"
+BUILD="$(mktemp -d "$HOME/.bookworkflow-build.XXXXXX")"
+trap 'code=$?; if [[ $code != 0 ]]; then echo "Установка не завершена (код $code). Прочитайте сообщения выше."; fi; /bin/rm -rf "$BUILD"; finish' EXIT
+APP="$BUILD/Book Workflow Manager.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$SRC/Info.plist" "$APP/Contents/Info.plist"
+cp "$SRC/manager.py" "$SRC/updater.py" "$SRC/translations.py" "$APP/Contents/Resources/"
+"$PYTHON" -B "$SRC/translations.py" "$SRC/index.html" "$APP/Contents/Resources"
+printf '%s\n' "$PYTHON" > "$APP/Contents/Resources/python-path.txt"
+echo "Проверка модуля каталога..."
+"$PYTHON" -B "$TEST/test_manager.py"
+"$PYTHON" -B "$TEST/test_updater.py"
+echo "Сборка приложения для $ARCH..."
+/usr/bin/xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macosx$MIN" -framework Cocoa -framework WebKit \
+  "$SRC/main.swift" -o "$APP/Contents/MacOS/BookWorkflowManager"
+/usr/bin/plutil -lint "$APP/Contents/Info.plist"
+/usr/bin/codesign --force --sign - "$APP"
+/usr/bin/codesign --verify --strict "$APP"
+mkdir -p "$HOME/Applications"
+if [[ -e "$DEST" ]]; then mv "$DEST" "$BUILD/previous.app"; fi
+if ! mv "$APP" "$DEST"; then
+  if [[ -e "$BUILD/previous.app" ]]; then mv "$BUILD/previous.app" "$DEST"; fi
+  exit 1
+fi
+echo "Готово: $DEST"
+echo "Ваши существующие книги и данные каталога не изменены."
+/usr/bin/open "$DEST"

@@ -1,2 +1,61 @@
-# book-workflow-manager
-Local-first macOS book catalog and publishing workflow manager.
+# Book Workflow Manager
+
+A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
+
+**Version 1.2.0** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+
+## Install (once)
+
+Open Terminal on macOS and run:
+
+```sh
+git clone https://github.com/thematsur/book-workflow-manager.git
+cd book-workflow-manager
+bash Install.command
+```
+
+If prompted, install Apple's Command Line Tools and run the installer again. It builds, tests and ad-hoc signs the app locally, installs it in `~/Applications`, and opens it. Quit any older copy before installation. Existing catalog data stays in `~/Library/Application Support/Book Workflow Manager`.
+
+Alternatively, download the source ZIP from GitHub, extract once, and open `Install.command` (or run it in Terminal). The app is not notarized; local compilation is used instead of distributing an unsigned binary.
+
+## Online updates
+
+In the app, choose **Check for updates**. When a later version is available, confirm the installation. The app downloads only the release manifest's fixed set of files from the pinned Git commit, verifies SHA-256 checksums, and opens the installer. The app closes and the installer builds, tests, replaces the previous app, and relaunches it. No manual archive extraction is required for later updates. The GitHub repository is the trusted update source; checksum verification is not a separate cryptographic signature. Updating requires Internet, Command Line Tools and Python.
+
+## Your library
+
+```
+Books/
+  English/
+    History/
+      Example title - Example author/
+        Example title - Example author.pdf
+        Example title - Example author.docx
+        Example title - Example author.epub
+        Example title - Example author.jpg
+        Example title - Example author.png
+        Example title - Example author.txt
+```
+
+- Browse, filter, search and sort by book title, author, language and category.
+- Readiness defaults to PDF, DOC/DOCX, EPUB, JPEG, PNG and TXT. Customize required formats; KC and OPF do not count.
+- See cover/mockup, inspect files, edit descriptions and book names, attach prepared files, and embed a JPEG in supported EPUBs.
+- Track priority, duplicates and preparation status. Optional read-only Supabase integration compares published books; no website is configured by default.
+- English, Russian, Azerbaijani and Turkish interface options; interface language is independent of book languages.
+- Metadata is local. Selecting a folder does not copy its books. Explicit attach, rename, description and cover operations modify files only when requested. Keep backups of important files.
+
+## Testing
+
+```sh
+python3 -B test_manager.py
+python3 -B test_updater.py
+node test_ui.js
+```
+
+The backend and JavaScript logic can be tested independently of macOS. Visual and native integration testing needs a Mac.
+
+## Установка и обновления
+
+Один раз установите программу командой выше или запустите Install.command. После этого для новых версий используйте пункт «Проверить обновления» внутри приложения. Каталог и исходные книги остаются на своих местах. Для подключения к сайту используйте «Интеграции»; требуется доступное представление Supabase с полями id, title, author, language и только publishable/anon ключ. Автопубликация не реализована.
+
+MIT license. See LICENSE.
