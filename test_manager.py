@@ -1,5 +1,8 @@
 import base64
 import hashlib
+import struct
+import io
+import errno
 import importlib.util
 import json
 import tempfile
@@ -41,6 +44,21 @@ def make_docx(path):
         z.writestr("[Content_Types].xml",'<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
         z.writestr("_rels/.rels",'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
         z.writestr("word/document.xml",'<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Test book</w:t></w:r></w:p></w:body></w:document>')
+def make_cfb(path,names=("WordDocument","1Table"),theme=False):
+    header=bytearray(512);header[:8]=bytes.fromhex("D0CF11E0A1B11AE1")
+    struct.pack_into("<H",header,30,9)
+    for off,v in [(44,1),(48,1),(68,0xfffffffe),(72,0)]:
+        struct.pack_into("<I",header,off,v)
+    struct.pack_into("<109I",header,76,0,*([0xffffffff]*108))
+    fat=struct.pack("<128I",0xfffffffd,0xfffffffe,*([0xffffffff]*126))
+    directory=bytearray(512)
+    for i,name in enumerate(names):
+        data=(name+"\0").encode("utf-16le");off=i*128
+        directory[off:off+len(data)]=data;struct.pack_into("<H",directory,off+64,len(data));directory[off+66]=2
+    path.write_bytes(header+fat+directory)
+    if theme:
+        with zipfile.ZipFile(path,"a") as z:z.writestr("theme/theme.xml","<theme/>")
+
 def make_pdf(path):
     stream=b"BT /F1 18 Tf 50 750 Td (Test book) Tj ET"
     objs=[b"<< /Type /Catalog /Pages 2 0 R >>",b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",b"<< /Length "+str(len(stream)).encode()+b" >>\nstream\n"+stream+b"\nendstream"]
@@ -81,10 +99,10 @@ class TestManager(unittest.TestCase):
         s=m.scan(self.db)
         self.assertEqual(len(s["languages"]),4);self.assertEqual(len(s["books"]),2)
         a=self.find();self.assertEqual(a["languageCode"],"az");self.assertEqual(a["title"],"Ailə nümunəsi");self.assertEqual(unicodedata.normalize("NFC",a["author"]),"Nümunə Müəllif")
-        self.assertEqual(a["present"],6);self.assertEqual(a["progress"],100);self.assertEqual(self.find(self.b)["progress"],67)
+        self.assertEqual(a["present"],6);self.assertEqual(a["progress"],88);self.assertFalse(a["ready"]);self.assertEqual(self.find(self.b)["progress"],63)
         self.assertEqual(set(a["files"]),set(m.FORMATS))
         self.assertEqual(a["warnings"],["EPUB: В EPUB не обнаружена обозначенная обложка"])
-        (self.b/"Тест - Автор.png").write_bytes(b"");self.assertEqual(self.find(self.b)["progress"],67)
+        (self.b/"Тест - Автор.png").write_bytes(b"");self.assertEqual(self.find(self.b)["progress"],63)
     def test_automatic_validation_and_cache(self):
         pdf=self.a/(self.a.name+".pdf")
         pdf.write_bytes(b"\t\n\n"+pdf.read_bytes())
@@ -103,7 +121,7 @@ class TestManager(unittest.TestCase):
         self.assertIn("TXT: имя отличается от папки",self.find()["warnings"])
         (self.a/"Different title.txt").unlink()
         self.assertIn("TXT: обязательный файл отсутствует",self.find()["warnings"])
-        self.assertEqual(self.find()["progress"],83)
+        self.assertEqual(self.find()["progress"],75)
         jpg=self.a/(self.a.name+".jpg")
         m.embed_cover(self.a/(self.a.name+".epub"),jpg)
         self.assertTrue(self.find()["epubCheck"]["cover"])
@@ -120,9 +138,9 @@ class TestManager(unittest.TestCase):
         self.assertTrue(m.same_name("é",unicodedata.normalize("NFD","é")))
     def test_custom_formats_and_disconnect(self):
         m.dispatch(self.db,{"action":"required_formats","formats":["pdf","doc","epub","fb2"]})
-        self.assertEqual(self.find()["progress"],75)
+        self.assertEqual(self.find()["progress"],67)
         (self.a/(self.a.name+".fb2")).write_text("test")
-        self.assertEqual(self.find()["progress"],100)
+        self.assertEqual(self.find()["progress"],83)
         self.assertEqual(self.find()["total"],4)
         with self.assertRaises(m.ManagerError):
             m.dispatch(self.db,{"action":"required_formats","formats":["opf"]})
@@ -138,7 +156,7 @@ class TestManager(unittest.TestCase):
         name=m.save_desc(self.b,"Yeni təsvir — описание")
         self.assertEqual(name,self.b.name+".txt")
         self.assertEqual(m.read_description(self.b)[0],"Yeni təsvir — описание")
-        self.assertEqual(self.find(self.b)["progress"],83)
+        self.assertEqual(self.find(self.b)["progress"],75)
         m.save_desc(self.b,"Новое описание")
         self.assertEqual(m.read_description(self.b)[0],"Новое описание")
     def test_rename_and_priority(self):
@@ -150,7 +168,7 @@ class TestManager(unittest.TestCase):
         self.assertEqual(new,target);self.assertFalse(self.a.exists())
         self.assertTrue((new/(self.a.name+"_KC")).exists())
         self.assertTrue((new/(self.a.name+".opf")).exists())
-        a=self.find(new);self.assertEqual(a["id"],before["id"]);self.assertEqual(a["priority"],"high");self.assertEqual(a["progress"],100)
+        a=self.find(new);self.assertEqual(a["id"],before["id"]);self.assertEqual(a["priority"],"high");self.assertEqual(a["progress"],88)
         (new.parent/"Taken").mkdir()
         with self.assertRaises(m.ManagerError):m.rename_plan(new,"Taken","")
     def test_duplicates_and_ambiguity(self):
@@ -158,7 +176,7 @@ class TestManager(unittest.TestCase):
         populate(clone)
         self.assertTrue(self.find()["duplicate"])
         (self.a/"copy.jpg").write_bytes(JPEG)
-        b=self.find();self.assertTrue(b["warnings"]);self.assertEqual(b["progress"],100)
+        b=self.find();self.assertTrue(b["warnings"]);self.assertEqual(b["progress"],88)
         with self.assertRaises(m.ManagerError):m.copy_ready(self.a,"jpg",self.a/"copy.jpg",True)
     def test_attach_and_create(self):
         p=self.base/"ready.png";p.write_bytes(PNG)
@@ -166,9 +184,78 @@ class TestManager(unittest.TestCase):
         self.assertTrue(p.exists());self.assertTrue((self.b/(self.b.name+".png")).exists())
         with self.assertRaises(m.ManagerError):m.copy_ready(self.b,"png",p)
         r=m.dispatch(self.db,{"action":"create","language":"English","category":"Literature","title":"New","author":"Example"})
-        self.assertEqual(self.find(self.root/r["path"])["progress"],0)
+        self.assertEqual(self.find(self.root/r["path"])["progress"],13)
         with self.assertRaises(m.ManagerError):m.locate(self.root,"../bad/thing")
         with self.assertRaises(m.ManagerError):m.dispatch(self.db,{"action":"create","language":"English","category":"Literature","title":"bad/name"})
+    def test_word_detection_and_bulk_extension(self):
+        p=self.a/(self.a.name+".docx")
+        make_cfb(p,theme=True)
+        self.assertTrue(zipfile.is_zipfile(p))
+        r=self.find()
+        self.assertEqual(r["files"]["docx"]["actualFormat"],"doc")
+        self.assertEqual(r["files"]["docx"]["severity"],"warning")
+        self.assertTrue(any(d["code"]=="extension" for d in r["diagnostics"]))
+        before=p.read_bytes()
+        plan=m.dispatch(self.db,{"action":"correction_plan","paths":[r["path"]],"code":"extension"})
+        self.assertEqual(plan["count"],1)
+        m.dispatch(self.db,{"action":"correct_files","paths":[r["path"]],"code":"extension"})
+        self.assertFalse(p.exists());self.assertEqual(p.with_suffix(".doc").read_bytes(),before)
+        self.assertEqual(self.find()["files"]["docx"]["issue"],"")
+        make_cfb(p.with_suffix(".doc"),("EncryptionInfo","EncryptedPackage"))
+        self.assertEqual(self.find()["files"]["docx"]["actualFormat"],"encrypted")
+        p.with_suffix(".doc").write_bytes(b"{\\rtf1 test}")
+        self.assertEqual(self.find()["files"]["docx"]["actualFormat"],"rtf")
+    def test_uncategorized_create_move_and_readiness(self):
+        src=self.base/"download-123.pdf";make_pdf(src)
+        r=m.dispatch(self.db,{"action":"create","language":"English","category":"","title":"Anonymous","author":"","sources":[str(src)]})
+        folder=self.root/r["path"];self.assertFalse(src.exists());self.assertTrue((folder/"Anonymous.pdf").exists())
+        record=self.find(folder);self.assertFalse(record["ready"]);self.assertNotIn("Автор не указан в названии папки",record["warnings"])
+        self.assertTrue(any(d["code"]=="category" for d in record["diagnostics"]))
+        args={"path":r["path"],"language":"Русский","category":"Литература","title":"New title","author":"Writer"}
+        m.dispatch(self.db,{"action":"rename_plan",**args})
+        moved=m.dispatch(self.db,{"action":"rename",**args})
+        self.assertFalse(folder.exists());self.assertTrue((self.root/moved["path"]/"New title - Writer.pdf").exists())
+        self.assertFalse(any(d["code"]=="category" for d in self.find(self.root/moved["path"])["diagnostics"]))
+        m.embed_cover(self.a/(self.a.name+".epub"),self.a/(self.a.name+".jpg"))
+        self.assertTrue(self.find()["ready"]);self.assertEqual(self.find()["progress"],100)
+    def test_attach_move_replacement_and_cross_device(self):
+        p=self.base/"123.png";p.write_bytes(PNG)
+        rel=str(self.b.relative_to(self.root))
+        args={"action":"attach","path":rel,"kind":"png","source":str(p)}
+        m.dispatch(self.db,args)
+        self.assertFalse(p.exists());dest=self.b/(self.b.name+".png");self.assertEqual(dest.read_bytes(),PNG)
+        p.write_bytes(PNG+b"new")
+        with self.assertRaises(m.ManagerError):m.dispatch(self.db,args)
+        self.assertTrue(p.exists());self.assertEqual(dest.read_bytes(),PNG)
+        original=Path.rename
+        def exdev_once(src,dst):
+            if src==p:raise OSError(errno.EXDEV,"cross-device")
+            return original(src,dst)
+        with patch.object(Path,"rename",exdev_once):
+            m.dispatch(self.db,{**args,"replace":True})
+        self.assertFalse(p.exists());self.assertEqual(dest.read_bytes(),PNG+b"new")
+        self.assertEqual(next(self.b.glob(".bookworkflow-replaced-*")).read_bytes(),PNG)
+    def test_ignore_revision_and_names(self):
+        p=self.a/(self.a.name+".docx");make_cfb(p)
+        rel=str(self.a.relative_to(self.root))
+        m.dispatch(self.db,{"action":"ignore_warning","path":rel,"kind":"docx"})
+        self.assertTrue(self.find()["files"]["docx"]["ignored"])
+        p.write_bytes(p.read_bytes()+b"more")
+        self.assertFalse(self.find()["files"]["docx"]["ignored"])
+        jpg=self.a/(self.a.name+".jpg");jpg.rename(self.a/"123.jpg")
+        plan=m.dispatch(self.db,{"action":"correction_plan","paths":[rel],"code":"name"})
+        self.assertEqual(plan["count"],1)
+        m.dispatch(self.db,{"action":"correct_files","paths":[rel],"code":"name"})
+        self.assertTrue(jpg.exists())
+    def test_zip_archive(self):
+        rel=str(self.a.relative_to(self.root));target=self.base/"export.zip"
+        args={"paths":[rel],"kinds":["pdf","txt"],"allFiles":False}
+        self.assertEqual(m.dispatch(self.db,{"action":"archive_plan",**args})["count"],2)
+        m.dispatch(self.db,{"action":"archive_export",**args,"target":str(target)})
+        with zipfile.ZipFile(target) as z:
+            self.assertEqual(set(z.namelist()),{rel+"/"+self.a.name+".pdf",rel+"/"+self.a.name+".txt"})
+            self.assertEqual(z.read(rel+"/"+self.a.name+".pdf"),(self.a/(self.a.name+".pdf")).read_bytes())
+        with self.assertRaises(m.ManagerError):m.dispatch(self.db,{"action":"archive_export",**args,"target":str(self.a/"bad.zip")})
     def test_embed_epub3(self):
         epub=self.a/(self.a.name+".epub");jpg=self.a/(self.a.name+".jpg")
         self.assertFalse(m.epub_info(epub)["cover"])

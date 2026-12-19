@@ -3,7 +3,7 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 let src=fs.readFileSync(fs.existsSync(path.resolve(__dirname,"../Source/index.html"))?path.resolve(__dirname,"../Source/index.html"):path.resolve(__dirname,"index.html"),"utf8").match(/<script>([\s\S]+)<\/script>/)[1];
 const mark='$("choose-root").onclick=chooseRoot;';
 assert(src.includes(mark));
-src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation};return;'+mark);
+src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready};return;'+mark);
 const ctx={window:{},document:{getElementById:()=>({})}};vm.createContext(ctx);vm.runInContext(src,ctx);const c=ctx.logic;
 const types=["pdf","docx","epub","jpg","png","txt"];
 function b(title,author,language,category,p,online,priority){return {title,author,language,category,present:p,online:{status:online},priority,modified:0,files:Object.fromEntries(types.map((k,i)=>[k,i<p?{size:100}:null]))};}
@@ -28,4 +28,10 @@ assert.equal(c.filePresentation({size:45,issue:"",canonical:true},["a.pdf"],true
 assert.equal(c.filePresentation({size:45,issue:"",canonical:false},["a.pdf"],true).cls,"bad");
 assert.equal(c.filePresentation({size:45,issue:"Invalid PDF",canonical:true},["a.pdf"],true).cls,"bad");
 assert.equal(c.filePresentation({size:0,issue:"",canonical:true},["a.pdf"],true).cls,"bad");
+a.ready=false;a.diagnostics=[{code:"extension"}];r.ready=true;r.diagnostics=[{code:"name"}];
+assert.equal(c.getResults([a,r,n],{...opts,filter:"ready"})[0].title,r.title);
+assert.equal(c.getResults([a,r,n],{...opts,issue:"extension"})[0].title,a.title);
+assert.equal(c.getResults([a,r,n],{...opts,sort:"category"}).length,3);
+assert.equal(c.filePresentation({size:100,issue:"test",severity:"error",canonical:true},["a"],true).cls,"invalid");
+assert.equal(c.filePresentation({size:100,issue:"test",severity:"warning",ignored:true,canonical:true},["a"],true).cls,"good");
 console.log("PASS: UI search, filters, readiness, status, sorting and escaping.");

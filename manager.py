@@ -13,6 +13,8 @@ import re
 import shutil
 import sqlite3
 import stat
+import struct
+import errno
 import subprocess
 import sys
 import tempfile
@@ -26,7 +28,8 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
+UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
  "ru": ("ru", "rus", "русский", "русские", "русский язык", "russian", "рус", "rusca", "rus dili"),
@@ -104,7 +107,7 @@ def choose_file(folder, paths):
     similar = [p for p in paths if norm(p.stem)==norm(folder.name)]
     return similar[0] if len(similar)==1 else (paths[0] if len(paths)==1 else None)
 
-VALIDATION_VERSION=1
+VALIDATION_VERSION=2
 class ValidationCache:
     """Only diagnostics, never book content, are kept in the local catalog."""
     def __init__(self,db):
@@ -132,10 +135,75 @@ class ValidationCache:
             if prune:
                 self.db.executemany("DELETE FROM validation_cache WHERE path=?",((key,) for key in self.entries.keys()-self.seen))
 
+def compound_streams(p):
+    """Bounded CFB directory walk. Check real Word streams before ZIP detection."""
+    with p.open("rb") as f:
+        h=f.read(512)
+        if len(h)!=512 or h[:8]!=bytes.fromhex("D0CF11E0A1B11AE1"): return set()
+        u=lambda v,i:struct.unpack_from("<I",v,i)[0]
+        shift=struct.unpack_from("<H",h,30)[0]
+        if shift not in (9,12): raise ValueError("Неверная структура DOC")
+        sector=1<<shift; count=p.stat().st_size//sector-1
+        def read_sector(i):
+            if i>=count: raise ValueError("Неверная структура DOC")
+            f.seek((i+1)*sector); block=f.read(sector)
+            if len(block)!=sector: raise ValueError("Неверная структура DOC")
+            return block
+        fat_count=u(h,44)
+        if fat_count>16384: raise ValueError("Слишком большая структура DOC")
+        difat=[x for x in struct.unpack_from("<109I",h,76) if x<0xfffffffa]
+        nxt=u(h,68); seen=set()
+        while len(difat)<fat_count and nxt<0xfffffffa and len(seen)<1024:
+            if nxt in seen: raise ValueError("Неверная структура DOC")
+            seen.add(nxt); vals=struct.unpack("<%dI"%(sector//4),read_sector(nxt))
+            difat.extend(x for x in vals[:-1] if x<0xfffffffa); nxt=vals[-1]
+        if len(difat)<fat_count: raise ValueError("Неверная структура DOC")
+        fat=[]
+        for i in difat[:fat_count]: fat.extend(struct.unpack("<%dI"%(sector//4),read_sector(i)))
+        names=set(); i=u(h,48); seen=set()
+        while i<0xfffffffa:
+            if i in seen or i>=len(fat) or len(seen)>=4096: raise ValueError("Неверная структура DOC")
+            seen.add(i); block=read_sector(i)
+            for off in range(0,sector,128):
+                n=struct.unpack_from("<H",block,off+64)[0]
+                if block[off+66]==2 and 2<=n<=64 and n%2==0:
+                    names.add(block[off:off+n-2].decode("utf-16le",errors="replace"))
+            i=fat[i]
+        return names
+
+def inspect_word(p,sig):
+    ext=p.suffix.lower()
+    if sig.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
+        streams=compound_streams(p)
+        if {"EncryptionInfo","EncryptedPackage"} <= streams:
+            return "Документ защищён паролем", "encrypted", "", "warning"
+        if "WordDocument" in streams and ("0Table" in streams or "1Table" in streams):
+            return ("Несовпадение расширения: настоящий формат DOC" if ext!=".doc" else ""), "doc", ".doc", "warning"
+        return "Не распознана структура Word", "unknown", "", "error"
+    if sig.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{\\rtf"):
+        return "Несовпадение расширения: настоящий формат RTF", "rtf", "", "warning"
+    if re.search(rb"(?i)<(?:!doctype\s+html|html\b)",sig):
+        return "Документ Word в формате HTML", "html", "", "warning"
+    if not sig.startswith(b"PK"):
+        return "Не распознан формат Word", "unknown", "", "error"
+    with zipfile.ZipFile(p) as z:
+        names=set(z.namelist())
+        if "mimetype" in names and z.getinfo("mimetype").file_size<256 and z.read("mimetype")==b"application/vnd.oasis.opendocument.text":
+            return "Документ Word в формате ODT", "odt", "", "warning"
+        main="word/document.xml"
+        if "_rels/.rels" in names and z.getinfo("_rels/.rels").file_size<1024*1024:
+            rels=ET.fromstring(z.read("_rels/.rels"))
+            rel=next((x for x in rels if x.get("Type","").endswith("/officeDocument") and x.get("TargetMode")!="External"),None)
+            if rel is not None: main=rel.get("Target","").lstrip("/")
+        if main not in names: return "Не найден основной XML документа Word", "unknown", "", "error"
+        if z.getinfo(main).flag_bits&1: return "Документ защищён паролем", "encrypted", "", "warning"
+        if z.getinfo(main).file_size<=2*1024*1024:
+            node=ET.fromstring(z.read(main))
+            if node.tag.rsplit("}",1)[-1]!="document": return "Не найден основной XML документа Word", "unknown", "", "error"
+        return ("Несовпадение расширения: настоящий формат DOCX" if ext!=".docx" else ""), "docx", ".docx", "warning"
+
 def inspect_file(p,size):
-    """Bounded format checks; not a full document renderer or forensic validator."""
-    issue=""
-    epub_check=None
+    issue=""; epub_check=None; actual=""; extension=""; severity="error"
     ext=p.suffix.lower()
     if not size: issue="Пустой файл"
     else:
@@ -143,64 +211,76 @@ def inspect_file(p,size):
             with p.open("rb") as f:
                 sig=f.read(2048)
                 if ext==".pdf":
-                    # Some readable PDF generators insert whitespace or BOM before the header.
-                    if not re.search(rb"%PDF-[0-9]+\.[0-9]+",sig[:1024]):
-                        issue="Не обнаружен заголовок PDF"
+                    if not re.search(rb"%PDF-[0-9]+\.[0-9]+",sig[:1024]): issue="Не обнаружен заголовок PDF"
                     else:
                         f.seek(max(0,size-65536))
                         if b"%%EOF" not in f.read(65536): issue="Не найден завершающий маркер PDF"
-                elif ext==".doc" and not sig.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
-                    issue="Необычный заголовок DOC"
-                elif ext==".jpg" or ext==".jpeg":
+                elif ext in (".doc",".docx"):
+                    issue,actual,extension,severity=inspect_word(p,sig)
+                elif ext in (".jpg",".jpeg"):
                     if not sig.startswith(b"\xff\xd8\xff"): issue="Не обнаружена сигнатура JPEG"
                 elif ext==".png" and (not sig.startswith(b"\x89PNG\r\n\x1a\n") or sig[12:16]!=b"IHDR"):
                     issue="Не обнаружена сигнатура PNG"
-            if ext==".docx":
-                with zipfile.ZipFile(p) as z:
-                    if "word/document.xml" not in z.namelist(): issue="DOCX не содержит word/document.xml"
-                    elif z.getinfo("word/document.xml").file_size<=2*1024*1024:
-                        ET.fromstring(z.read("word/document.xml"))
-            elif ext==".epub":
+            if ext==".epub":
                 epub_check=epub_info(p)
-                if epub_check.get("error"): issue="Не удалось прочитать структуру EPUB: "+epub_check["error"]
-                elif not epub_check.get("cover"): issue="В EPUB не обнаружена обозначенная обложка"
+                if epub_check.get("error"): issue="Не удалось прочитать структуру EPUB"
+                elif not epub_check.get("cover"): issue="В EPUB не обнаружена обозначенная обложка";severity="warning"
             elif ext==".txt":
-                if size>MAX_TEXT: issue="TXT слишком большой для встроенного редактора."
+                if size>MAX_TEXT: issue="TXT слишком большой для встроенного редактора.";severity="warning"
                 elif not p.read_text(encoding="utf-8-sig").strip(): issue="Описание пустое"
         except UnicodeDecodeError:
-            issue="TXT не в UTF-8. Откройте исходный файл в редакторе."
-        except (OSError,ValueError,zipfile.BadZipFile,ET.ParseError,RuntimeError,KeyError) as e:
-            issue="Не удалось прочитать структуру файла: "+str(e)
-    return {"issue":issue,"epubCheck":epub_check}
+            issue="TXT не в UTF-8. Откройте исходный файл в редакторе.";severity="warning"
+        except (OSError,ValueError,zipfile.BadZipFile,ET.ParseError,RuntimeError,KeyError,struct.error):
+            issue="Не удалось прочитать структуру файла"; severity="error"
+    return {"issue":issue,"epubCheck":epub_check,"actualFormat":actual,"correctExtension":extension,"severity":severity}
+
+def file_stamp(p):
+    st=p.stat()
+    return ":".join(map(str,(VALIDATION_VERSION,st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)))
 
 def file_info(folder,p,deep=False,cache=None):
     st=p.stat()
     result=cache.check(p,st) if cache is not None else inspect_file(p,st.st_size) if deep else {"issue":"" if st.st_size else "Пустой файл","epubCheck":None}
+    # The dismissal is bound to a file revision and warning; a changed file is checked again.
+    ignored=False
+    if cache and result["issue"] and result.get("severity")=="warning" and not (result.get("epubCheck") and not result["epubCheck"].get("cover")):
+        ignored=bool(cache.db.execute("SELECT 1 FROM ignored_warnings WHERE path=? AND stamp=? AND issue=?",(str(p),file_stamp(p),result["issue"])).fetchone())
     return {"name":p.name,"size":st.st_size,"modified":st.st_mtime_ns,
-            "issue":result["issue"],"epubCheck":result.get("epubCheck"),"canonical":same_name(p.stem,folder.name)}
+            **result,"ignored":ignored,"canonical":same_name(p.stem,folder.name),
+            "expected":folder.name+p.suffix}
 
 def book_record(root, folder, deep=False,cache=None):
-    rel = folder.relative_to(root)
-    lang, cat, folder_name = rel.parts
-    title, author = split_name(folder_name)
-    groups = file_matches(folder)
-    files, alternatives, warnings = {},{},[]
-    if not author: warnings.append("Автор не указан в названии папки")
-    for k, paths in groups.items():
-        chosen = choose_file(folder,paths)
-        files[k] = file_info(folder,chosen,deep,cache) if chosen else None
-        alternatives[k] = [p.name for p in paths]
-        if len(paths)>1: warnings.append(k.upper()+": несколько файлов")
-        if not paths and k in REQUIRED: warnings.append(k.upper()+": обязательный файл отсутствует")
-        if chosen and files[k]["issue"]: warnings.append(k.upper()+": "+files[k]["issue"])
-        if any(not same_name(p.stem,folder_name) for p in paths): warnings.append(k.upper()+": имя отличается от папки")
+    rel=folder.relative_to(root)
+    lang,cat,folder_name=rel.parts
+    title,author=split_name(folder_name)
+    groups=file_matches(folder); files,alternatives,diagnostics={},{},[]
+    def warn(code,message,kind="",name="",expected=""):
+        diagnostics.append({"code":code,"message":message,"kind":kind,"name":name,"expected":expected})
+    if cat==UNCATEGORIZED: warn("category","Категория не выбрана")
+    for k,paths in groups.items():
+        chosen=choose_file(folder,paths)
+        files[k]=file_info(folder,chosen,deep,cache) if chosen else None
+        alternatives[k]=[p.name for p in paths]
+        if len(paths)>1: warn("multiple",k.upper()+": несколько файлов",k)
+        if not paths and k in REQUIRED: warn("missing",k.upper()+": обязательный файл отсутствует",k)
+        f=files[k]
+        if f and f["issue"] and not f.get("ignored"):
+            ext=f.get("correctExtension")
+            code="extension" if ext and ext!=chosen.suffix.lower() else "empty" if not f["size"] else "cover" if k=="epub" and f.get("epubCheck") and not f["epubCheck"].get("error") else k if k in ("pdf","docx","epub") else "other"
+            warn(code,k.upper()+": "+f["issue"],k,f["name"],folder.name+ext if code=="extension" else "")
+        for path in paths:
+            if not same_name(path.stem,folder_name): warn("name",k.upper()+": имя отличается от папки",k,path.name,folder.name+path.suffix)
     present=sum(1 for k in REQUIRED if files[k] and files[k]["size"]>0)
+    checked=files["epub"].get("epubCheck") if files.get("epub") else None
+    cover_required="epub" in REQUIRED
+    steps=len(REQUIRED)+1+int(cover_required)
+    completed=present+int(cat!=UNCATEGORIZED)+int(cover_required and bool(checked and checked.get("cover")))
     st=folder.stat()
     return {"path":str(rel),"id":str(st.st_dev)+":"+str(st.st_ino),"folder":folder_name,
             "title":title,"author":author,"language":lang,"languageCode":lang_code(lang),
-            "category":cat,"files":files,"alternatives":alternatives,"warnings":warnings,
-            "present":present,"total":len(REQUIRED),"progress":round(100*present/len(REQUIRED)),"modified":st.st_mtime,
-            "epubCheck":files["epub"].get("epubCheck") if files.get("epub") else None}
+            "category":cat,"files":files,"alternatives":alternatives,"warnings":[d["message"] for d in diagnostics],"diagnostics":diagnostics,
+            "present":present,"total":len(REQUIRED),"completedSteps":completed,"totalSteps":steps,"ready":completed==steps,
+            "progress":int(100*completed/steps+0.5),"modified":st.st_mtime,"epubCheck":checked}
 
 def catalog_state(data_dir):
     data_dir.mkdir(parents=True,exist_ok=True)
@@ -211,6 +291,7 @@ def catalog_state(data_dir):
       CREATE TABLE IF NOT EXISTS book_state(id TEXT PRIMARY KEY, priority TEXT NOT NULL DEFAULT 'normal', online_id TEXT);
       CREATE TABLE IF NOT EXISTS online_books(id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL, language TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS validation_cache(path TEXT PRIMARY KEY, stamp TEXT NOT NULL, result TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS ignored_warnings(path TEXT PRIMARY KEY, stamp TEXT NOT NULL, issue TEXT NOT NULL);
     """)
     return db
 
@@ -376,8 +457,17 @@ def path_collision(src,dst):
         except OSError: return True
     return False
 
-def rename_plan(folder,title,author):
-    name=book_name(title,author); target=folder.with_name(name)
+def category_folder(root,language,category,create=False):
+    lang=locate(root,clean_name(language,"язык"),depth=1)
+    cat=clean_name(category or UNCATEGORIZED,"категория")
+    path=lang/cat
+    if cat==UNCATEGORIZED and create:
+        if path.is_symlink(): raise ManagerError("Символьные ссылки не изменяются.")
+        path.mkdir(exist_ok=True)
+    return locate(root,lang.name+"/"+cat,depth=2,exists=cat!=UNCATEGORIZED or create)
+
+def rename_plan(folder,title,author,parent=None):
+    name=book_name(title,author); target=(parent or folder.parent)/name
     if path_collision(folder,target): raise ManagerError("Папка с таким названием уже существует.")
     changes=[]
     for kind,paths in file_matches(folder).items():
@@ -392,7 +482,6 @@ def rename_plan(folder,title,author):
 def move_safe(src,dst):
     if src==dst: return
     if path_collision(src,dst): raise ManagerError("Уже существует: "+dst.name)
-    # Case-only rename on case-insensitive volumes needs an intermediate name.
     if dst.exists():
         tmp=src.with_name(".bookworkflow-rename-"+os.urandom(8).hex())
         src.rename(tmp)
@@ -401,8 +490,8 @@ def move_safe(src,dst):
             tmp.rename(src); raise
     else: src.rename(dst)
 
-def rename_book(folder,title,author):
-    target,changes=rename_plan(folder,title,author)
+def rename_book(folder,title,author,parent=None):
+    target,changes=rename_plan(folder,title,author,parent)
     done=[]
     try:
         for src,dst in changes: move_safe(src,dst); done.append((src,dst))
@@ -414,6 +503,140 @@ def rename_book(folder,title,author):
             except Exception as err: rollback.append(str(err))
         raise ManagerError("Переименование не завершено: "+str(e)+(" — Внимание: "+", ".join(rollback) if rollback else ""))
     return target
+
+def input_source(root,source,kind=None):
+    p=Path(source).expanduser()
+    if p.is_symlink(): raise ManagerError("Символьные ссылки не изменяются.")
+    p=p.resolve(strict=True)
+    if not p.is_file() or not p.stat().st_size: raise ManagerError("Выбран неподходящий или пустой файл.")
+    if kind and (kind not in FORMATS or p.suffix.lower() not in FORMATS[kind]): raise ManagerError("Выбран неподходящий или пустой файл.")
+    if root==p or root in p.parents: raise ManagerError("Выберите исходный файл вне библиотеки.")
+    return p
+
+def hash_file(path):
+    h=hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda:f.read(1024*1024),b""):h.update(block)
+    return h.digest()
+
+def transfer_file(src,dst):
+    """No overwrite; on another volume verify a staged copy before removing source."""
+    if dst.exists() or dst.is_symlink(): raise ManagerError("Файл уже существует.")
+    try:
+        src.rename(dst)
+        return
+    except OSError as e:
+        if e.errno!=errno.EXDEV: raise
+    fd,tmp=tempfile.mkstemp(prefix=".bookworkflow-transfer-",dir=str(dst.parent));os.close(fd)
+    tmp=Path(tmp);installed=False
+    try:
+        before=file_stamp(src)
+        shutil.copy2(str(src),str(tmp))
+        if hash_file(src)!=hash_file(tmp) or before!=file_stamp(src): raise ManagerError("Исходный файл изменился при переносе.")
+        if dst.exists() or dst.is_symlink(): raise ManagerError("Файл уже существует.")
+        tmp.rename(dst);installed=True
+        try: src.unlink()
+        except OSError:
+            # Original remains. Remove only our verified new copy.
+            dst.unlink();installed=False;raise
+    finally:
+        if tmp.exists(): tmp.unlink()
+
+def move_ready(root,folder,kind,source,replace=False):
+    source=input_source(root,source,kind)
+    paths=file_matches(folder)[kind];current=choose_file(folder,paths)
+    if paths and (not current or len(paths)>1): raise ManagerError("Несколько файлов этого типа. Сначала устраните неоднозначность.")
+    if current and not replace: raise ManagerError("Файл уже существует. Подтвердите замену.")
+    dest=folder/(folder.name+source.suffix.lower())
+    if dest.is_symlink() or (dest.exists() and (not current or not dest.samefile(current))): raise ManagerError("Файл уже существует.")
+    backup=None
+    if current:
+        backup=folder/(".bookworkflow-replaced-"+os.urandom(8).hex()+"-"+current.name)
+        current.rename(backup)
+    try: transfer_file(source,dest)
+    except Exception:
+        if backup and not current.exists(): backup.rename(current)
+        raise
+    # Preserve the replaced file as a hidden recovery copy, not in readiness/export.
+    return dest.name
+
+def create_book(root,a):
+    parent=category_folder(root,a.get("language"),a.get("category"),create=True)
+    dst=parent/book_name(a.get("title"),a.get("author"))
+    sources=a.get("sources",[])
+    if not isinstance(sources,list) or len(sources)>50: raise ManagerError("Слишком много файлов.")
+    planned=[]; kinds=set()
+    for raw in sources:
+        src=input_source(root,raw)
+        kind=next((k for k,exts in FORMATS.items() if src.suffix.lower() in exts),None)
+        if not kind: raise ManagerError("Выбран неподходящий или пустой файл.")
+        if kind in kinds: raise ManagerError("Несколько файлов этого типа. Сначала устраните неоднозначность.")
+        kinds.add(kind);planned.append((src,dst/(dst.name+src.suffix.lower())))
+    dst.mkdir(exist_ok=False); done=[]
+    try:
+        for src,target in planned: transfer_file(src,target);done.append((src,target))
+    except Exception:
+        for src,target in reversed(done):
+            if target.exists() and not src.exists():
+                try: transfer_file(target,src)
+                except Exception: pass
+        if not any(dst.iterdir()): dst.rmdir()
+        raise
+    return {"path":str(dst.relative_to(root))}
+
+def correction_plan(root,paths,code):
+    if code not in ("name","extension") or not isinstance(paths,list) or len(paths)>20000: raise ManagerError("Некорректный выбор.")
+    plan=[]; conflicts=[]
+    for rel in dict.fromkeys(paths):
+        folder=locate(root,rel)
+        for kind,matches in file_matches(folder).items():
+            if len(matches)!=1: continue
+            src=matches[0];ext=src.suffix
+            if code=="extension":
+                if kind!="docx":continue
+                actual=inspect_file(src,src.stat().st_size)
+                ext=actual.get("correctExtension")
+                if not ext or ext==src.suffix.lower():continue
+                dst=src.with_suffix(ext)
+            else: dst=folder/(folder.name+ext)
+            if same_name(src.name,dst.name):continue
+            if path_collision(src,dst):
+                conflicts.append(str(src.relative_to(root)));continue
+            plan.append((src,dst))
+    return plan,conflicts
+
+def archive_selection(root,paths,kinds,all_files=False):
+    if not isinstance(paths,list) or not paths or len(paths)>20000:raise ManagerError("Выберите книги для экспорта.")
+    if not isinstance(kinds,list) or any(k not in FORMATS for k in kinds):raise ManagerError("Неизвестный формат.")
+    items=[]
+    for rel in dict.fromkeys(paths):
+        folder=locate(root,rel)
+        if all_files:
+            for parent,dirs,files in os.walk(folder,followlinks=False):
+                dirs[:]=[d for d in dirs if not d.startswith(".") and not (Path(parent)/d).is_symlink()]
+                for name in files:
+                    p=Path(parent)/name
+                    if not name.startswith(".") and not p.is_symlink() and p.is_file():items.append(p)
+        else:
+            for k,ps in file_matches(folder).items():
+                if k in kinds:items.extend(ps)
+    return items
+
+def write_archive(root,items,target):
+    dest=Path(target).expanduser()
+    if dest.suffix.lower()!=".zip" or dest.is_symlink():raise ManagerError("Выберите ZIP-файл.")
+    dest=dest.parent.resolve(strict=True)/dest.name
+    if root==dest or root in dest.parents:raise ManagerError("Выберите место вне библиотеки.")
+    fd,name=tempfile.mkstemp(prefix=".bookworkflow-export-",suffix=".zip",dir=str(dest.parent));os.close(fd)
+    try:
+        with zipfile.ZipFile(name,"w",compression=zipfile.ZIP_DEFLATED,allowZip64=True) as z:
+            for p in items:
+                if p.is_symlink() or not p.is_file():raise ManagerError("Исходный файл изменился при переносе.")
+                z.write(p,str(p.relative_to(root)))
+        os.replace(name,dest)
+    finally:
+        if os.path.exists(name):os.unlink(name)
+    return {"count":len(items),"size":dest.stat().st_size,"openPath":str(dest.parent)}
 
 def copy_ready(folder,kind,source,replace=False):
     if kind not in FORMATS: raise ManagerError("Неизвестный формат.")
@@ -666,12 +889,20 @@ def dispatch(db,a):
     if action=="settings": return {"name":get_setting(db,"site_name"),"url":get_setting(db,"sync_url"),"view":get_setting(db,"sync_view","published_books"),"hasKey":bool(get_setting(db,"sync_key")),"synced":get_setting(db,"last_sync")}
     if action=="sync_config": sync_config(db,a);return {}
     if action=="sync": return sync_remote(db)
-    if action=="create":
-        root=root_of(db); lang=clean_name(a.get("language"),"язык"); category=clean_name(a.get("category"),"категория")
-        cat=locate(root,lang+"/"+category,depth=2)
-        dst=cat/book_name(a.get("title"),a.get("author"))
-        dst.mkdir(exist_ok=False)
-        return {"path":str(dst.relative_to(root))}
+    if action=="create": return create_book(root_of(db),a)
+    if action in ("correction_plan","correct_files"):
+        root=root_of(db);plan,conflicts=correction_plan(root,a.get("paths"),a.get("code"))
+        if action=="correction_plan":
+            return {"count":len(plan),"changes":[[str(x.relative_to(root)),str(y.relative_to(root))] for x,y in plan[:100]],"conflicts":len(conflicts)}
+        failures=list(conflicts);done=0
+        for src,dst in plan:
+            try:move_safe(src,dst);done+=1
+            except (OSError,ManagerError):failures.append(str(src.relative_to(root)))
+        return {"count":done,"failures":failures}
+    if action in ("archive_plan","archive_export"):
+        root=root_of(db);items=archive_selection(root,a.get("paths"),a.get("kinds"),bool(a.get("allFiles")))
+        if action=="archive_plan":return {"count":len(items),"size":sum(p.stat().st_size for p in items)}
+        return write_archive(root,items,a["target"])
     if action=="create_category":
         root=root_of(db); lang=clean_name(a.get("language"),"язык"); cat=clean_name(a.get("category"),"категория")
         language=locate(root,lang,depth=1); (language/cat).mkdir(exist_ok=False); return {}
@@ -712,12 +943,19 @@ def dispatch(db,a):
     if action=="open_file": return {"openPath":str(selected_file(folder,a["kind"]))}
     if action=="image": return {"data":thumb(selected_file(folder,a["kind"]),int(a.get("limit",400)))}
     if action=="save_description": return {"name":save_desc(folder,a.get("text"))}
-    if action=="attach": return {"name":copy_ready(folder,a["kind"],a["source"],bool(a.get("replace",False)))}
+    if action=="attach": return {"name":move_ready(root,folder,a["kind"],a["source"],bool(a.get("replace",False)))}
+    if action=="ignore_warning":
+        p=selected_file(folder,a["kind"]);result=inspect_file(p,p.stat().st_size)
+        if result.get("severity")!="warning" or not result.get("issue") or a["kind"]=="epub":raise ManagerError("Это замечание нельзя игнорировать.")
+        with db:db.execute("INSERT INTO ignored_warnings(path,stamp,issue) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,issue=excluded.issue",(str(p),file_stamp(p),result["issue"]))
+        return {}
     if action=="rename_plan":
-        target,changes=rename_plan(folder,a.get("title"),a.get("author"))
-        return {"old":folder.name,"new":target.name,"changes":[[x.name,y.name] for x,y in changes]}
+        parent=category_folder(root,a.get("language"),a.get("category")) if "language" in a else folder.parent
+        target,changes=rename_plan(folder,a.get("title"),a.get("author"),parent)
+        return {"old":str(folder.relative_to(root)),"new":str(target.relative_to(root)),"changes":[[x.name,y.name] for x,y in changes]}
     if action=="rename":
-        target=rename_book(folder,a.get("title"),a.get("author"));return {"path":str(target.relative_to(root))}
+        parent=category_folder(root,a.get("language"),a.get("category"),create=True) if "language" in a else folder.parent
+        target=rename_book(folder,a.get("title"),a.get("author"),parent);return {"path":str(target.relative_to(root))}
     if action=="embed_cover":
         embed_cover(selected_file(folder,"epub"),selected_file(folder,"jpg"));return {}
     if action=="priority":
@@ -739,6 +977,7 @@ def localized_result(result,language):
             if f and f.get("issue"): f["issue"]=translate(f["issue"],language)
             if f and f.get("epubCheck") and f["epubCheck"].get("error"): f["epubCheck"]["error"]=translate(f["epubCheck"]["error"],language)
         b["warnings"]=[translate(x,language) for x in b.get("warnings",[])]
+        for d in b.get("diagnostics",[]): d["message"]=translate(d["message"],language)
         if b.get("descriptionWarning"): b["descriptionWarning"]=translate(b["descriptionWarning"],language)
         if b.get("epubCheck") and b["epubCheck"].get("error"): b["epubCheck"]["error"]=translate(b["epubCheck"]["error"],language)
     if "book" in result: book(result["book"])

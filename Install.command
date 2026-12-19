@@ -14,7 +14,7 @@ trap 'code=$?; if [[ $code != 0 ]]; then echo "Установка не заве�
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "Этот установщик предназначен для macOS."; exit 1
 fi
-echo "Book Workflow Manager 1.3 — установка"
+echo "Book Workflow Manager 1.3.1 — установка"
 if ! /usr/bin/xcode-select -p >/dev/null 2>&1 || ! /usr/bin/xcrun --find swiftc >/dev/null 2>&1; then
   echo "Для одноразовой сборки нужны бесплатные Apple Command Line Tools."
   echo "Установите их в системном окне, затем повторно запустите Install.command."
@@ -65,6 +65,26 @@ if ! mv "$APP" "$DEST"; then
   if [[ -e "$BUILD/previous.app" ]]; then mv "$BUILD/previous.app" "$DEST"; fi
   exit 1
 fi
+EXEC="$DEST/Contents/MacOS/BookWorkflowManager"
+REGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ ! -x "$EXEC" ]]; then
+  echo "Не найден исполняемый файл: $EXEC"
+  if [[ -e "$BUILD/previous.app" ]]; then mv "$DEST" "$BUILD/failed.app"; mv "$BUILD/previous.app" "$DEST"; fi
+  exit 1
+fi
+# Refresh the Launch Services registration after replacing an app at the same path.
+if [[ -x "$REGISTER" ]]; then "$REGISTER" -f "$DEST" || true; fi
 echo "Готово: $DEST"
 echo "Ваши существующие книги и данные каталога не изменены."
-/usr/bin/open "$DEST"
+if ! /usr/bin/open -n "$DEST"; then
+  echo "Launch Services не запустил приложение. Запускаем исполняемый файл напрямую..."
+  /usr/bin/nohup "$EXEC" </dev/null >"$HOME/.bookworkflow-launch.log" 2>&1 &
+  PID=$!
+  /bin/sleep 2
+  if ! /bin/kill -0 "$PID" 2>/dev/null; then
+    echo "Запуск не удался. Проверьте $HOME/.bookworkflow-launch.log"
+    if [[ -e "$BUILD/previous.app" ]]; then mv "$DEST" "$BUILD/failed.app"; mv "$BUILD/previous.app" "$DEST"; "$REGISTER" -f "$DEST" || true; fi
+    exit 1
+  fi
+  disown "$PID" || true
+fi

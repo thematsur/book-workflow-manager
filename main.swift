@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         command(file,"Добавить книгу","add","n")
         command(file,"Выбрать папку библиотеки","choose","o")
         file.addItem(NSMenuItem.separator())
+        command(file,"Экспорт книг в ZIP","export-zip")
         command(file,"Экспорт сведений","export")
         command(file,"Импорт сведений","import")
         let edit=submenu(t("Правка"))
@@ -203,7 +204,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             panel.title=t("Выберите готовый файл")
             panel.canChooseDirectories=false; panel.canChooseFiles=true; panel.allowsMultipleSelection=false
             panel.allowedFileTypes=types[kind] ?? [kind]
+            panel.directoryURL=FileManager.default.urls(for:.downloadsDirectory,in:.userDomainMask).first
             if panel.runModal() == .OK, let url=panel.url { respond(id,["ok":true,"source":url.path,"name":url.lastPathComponent]) }
+            else { respond(id,["ok":true,"cancelled":true]) }
+        case "choose_files":
+            let formats=(body["formats"] as? [String] ?? []).filter { $0.range(of:"^[a-z0-9]{1,10}$",options:.regularExpression) != nil }
+            let panel=NSOpenPanel()
+            panel.title=t("Выберите файлы книги")
+            panel.canChooseDirectories=false; panel.canChooseFiles=true; panel.allowsMultipleSelection=true
+            panel.allowedFileTypes=Array(Set(formats+["pdf","docx","doc","epub","jpg","jpeg","png","txt"]))
+            panel.directoryURL=FileManager.default.urls(for:.downloadsDirectory,in:.userDomainMask).first
+            if panel.runModal() == .OK {
+                let files=panel.urls.map { ["source":$0.path,"name":$0.lastPathComponent] }
+                respond(id,["ok":true,"files":files])
+            } else { respond(id,["ok":true,"cancelled":true]) }
+        case "choose_zip":
+            let panel=NSSavePanel()
+            panel.title=t("Экспорт книг в ZIP")
+            panel.nameFieldStringValue="Book Workflow Manager.zip"
+            panel.allowedFileTypes=["zip"]
+            panel.canCreateDirectories=true
+            if panel.runModal() == .OK, let url=panel.url { respond(id,["ok":true,"target":url.path]) }
             else { respond(id,["ok":true,"cancelled":true]) }
         case "choose_backup":
             let panel=NSOpenPanel()

@@ -287,6 +287,89 @@ Python 3 не найден. Повторите установку.|Python 3 not 
 Настройки|Settings|Parametrlər|Ayarlar
 Помощь|Help|Kömək|Yardım
 Файл|File|Fayl|Dosya
+Категория не выбрана|Category not selected|Kateqoriya seçilməyib|Kategori seçilmedi
+Категория выбрана|Category selected|Kateqoriya seçilib|Kategori seçildi
+Без категории|Uncategorized|Kateqoriyasız|Kategorisiz
+Несовпадение названий файлов|File name mismatch|Fayl adları uyğun deyil|Dosya adları uyuşmuyor
+Несовпадение расширений|Extension mismatch|Fayl uzantıları uyğun deyil|Dosya uzantıları uyuşmuyor
+Проблемы с PDF|PDF issues|PDF problemləri|PDF sorunları
+Проблемы с DOC / DOCX|DOC / DOCX issues|DOC / DOCX problemləri|DOC / DOCX sorunları
+Проблемы с EPUB|EPUB issues|EPUB problemləri|EPUB sorunları
+Обложка отсутствует в EPUB|Missing EPUB cover|EPUB üz qabığı yoxdur|EPUB kapağı eksik
+Отсутствуют файлы|Missing files|Fayllar çatışmır|Eksik dosyalar
+Пустые файлы|Empty files|Boş fayllar|Boş dosyalar
+Лишние и повторяющиеся файлы|Extra and duplicate files|Artıq və təkrarlanan fayllar|Fazla ve yinelenen dosyalar
+Другие замечания|Other warnings|Digər qeydlər|Diğer uyarılar
+По категории|By category|Kateqoriyaya görə|Kategoriye göre
+Исправить все|Fix all|Hamısını düzəlt|Tümünü düzelt
+Исправить|Fix|Düzəlt|Düzelt
+Исправить названия файлов?|Fix file names?|Fayl adları düzəldilsin?|Dosya adları düzeltilecek mi?
+Исправлено|Fixed|Düzəldildi|Düzeltildi
+Пропущено|Skipped|Ötürüldü|Atlandı
+Конфликты пропущены|Conflicts skipped|Ziddiyyətlər ötürüldü|Çakışmalar atlandı
+Файлы будут переименованы без преобразования содержимого.|Files will be renamed without converting their content.|Faylların məzmunu dəyişdirilmədən adları dəyişdiriləcək.|Dosyalar içerikleri dönüştürülmeden yeniden adlandırılacak.
+Изменить сведения|Edit details|Məlumatları dəyiş|Bilgileri düzenle
+Сведения сохранены|Details saved|Məlumatlar saxlanıldı|Bilgiler kaydedildi
+Обложка встроена|Cover embedded|Üz qabığı əlavə edilib|Kapak gömülü
+Обложка отсутствует|Cover missing|Üz qabığı yoxdur|Kapak eksik
+Обложка EPUB не подтверждена|EPUB cover not verified|EPUB üz qabığı təsdiqlənməyib|EPUB kapağı doğrulanmadı
+Вставить JPG|Embed JPG|JPG əlavə et|JPG göm
+Не удалось прочитать структуру EPUB|Could not read EPUB structure|EPUB strukturu oxunmadı|EPUB yapısı okunamadı
+Не удалось прочитать структуру файла|Could not read file structure|Fayl strukturu oxunmadı|Dosya yapısı okunamadı
+Не найдена структура Word|Word structure not found|Word strukturu tapılmadı|Word yapısı bulunamadı
+Не распознана структура Word|Unrecognized Word structure|Word strukturu tanınmadı|Word yapısı tanınmadı
+Не распознан формат Word|Unrecognized Word format|Word formatı tanınmadı|Word biçimi tanınmadı
+Не найден основной XML документа Word|Main Word document XML missing|Word sənədinin əsas XML faylı tapılmadı|Word belgesinin ana XML dosyası bulunamadı
+Неверная структура DOC|Invalid DOC structure|DOC strukturu yanlışdır|Geçersiz DOC yapısı
+Слишком большая структура DOC|DOC structure too large|DOC strukturu çox böyükdür|DOC yapısı çok büyük
+Документ защищён паролем|Password-protected document|Sənəd parolla qorunur|Parola korumalı belge
+Несовпадение расширения: настоящий формат DOC|Extension mismatch: actual format DOC|Uzantı uyğun deyil: həqiqi format DOC|Uzantı uyuşmuyor: gerçek biçim DOC
+Несовпадение расширения: настоящий формат DOCX|Extension mismatch: actual format DOCX|Uzantı uyğun deyil: həqiqi format DOCX|Uzantı uyuşmuyor: gerçek biçim DOCX
+Несовпадение расширения: настоящий формат RTF|Extension mismatch: actual format RTF|Uzantı uyğun deyil: həqiqi format RTF|Uzantı uyuşmuyor: gerçek biçim RTF
+Документ Word в формате HTML|Word document in HTML format|HTML formatlı Word sənədi|HTML biçiminde Word belgesi
+Документ Word в формате ODT|Word document in ODT format|ODT formatlı Word sənədi|ODT biçiminde Word belgesi
+Игнорировать предупреждение|Ignore warning|Xəbərdarlığa məhəl qoyma|Uyarıyı yok say
+Игнорировать предупреждение?|Ignore warning?|Xəbərdarlıq nəzərə alınmasın?|Uyarı yok sayılsın mı?
+Игнорировать|Ignore|Məhəl qoyma|Yok say
+Предупреждение скрыто|Warning hidden|Xəbərdarlıq gizlədildi|Uyarı gizlendi
+Только для текущей версии файла. После изменения проверка будет выполнена повторно.|Only for this file revision. It will be checked again after modification.|Yalnız faylın cari versiyası üçün. Dəyişdikdə yenidən yoxlanılacaq.|Yalnızca bu dosya sürümü için. Değiştiğinde yeniden denetlenir.
+Это замечание нельзя игнорировать.|This warning cannot be ignored.|Bu qeydi gizlətmək olmaz.|Bu uyarı yok sayılamaz.
+Файл будет перемещён в папку книги и переименован.|The file will be moved into the book folder and renamed.|Fayl kitab qovluğuna köçürüləcək və adı dəyişdiriləcək.|Dosya kitap klasörüne taşınacak ve yeniden adlandırılacak.
+Старая версия будет сохранена в скрытой резервной копии.|The old version will be kept as a hidden backup.|Köhnə versiya gizli ehtiyat nüsxədə saxlanılacaq.|Eski sürüm gizli bir yedek olarak saklanacak.
+Исходный файл исчезнет из прежней папки.|The source file will leave its previous folder.|İlkin fayl əvvəlki qovluqdan çıxarılacaq.|Kaynak dosya önceki klasöründen kaldırılacak.
+Выберите исходный файл вне библиотеки.|Choose a source file outside the library.|Kitabxanadan kənarda ilkin fayl seçin.|Kitaplık dışında kaynak dosya seçin.
+Выбрать файлы…|Choose files…|Faylları seç…|Dosyaları seç…
+Выберите файлы книги|Choose book files|Kitab fayllarını seçin|Kitap dosyalarını seçin
+Добавить ещё книгу|Add another book|Başqa kitab əlavə et|Başka kitap ekle
+Добавить книги?|Add books?|Kitablar əlavə edilsin?|Kitaplar eklensin mi?
+Выбранные файлы будут перемещены в библиотеку и переименованы.|Selected files will be moved into the library and renamed.|Seçilmiş fayllar kitabxanaya köçürüləcək və adları dəyişdiriləcək.|Seçilen dosyalar kitaplığa taşınacak ve yeniden adlandırılacak.
+В очереди|Queued|Növbədə|Sırada
+Некоторые книги не добавлены|Some books could not be added|Bəzi kitablar əlavə edilmədi|Bazı kitaplar eklenemedi
+Книги добавлены|Books added|Kitablar əlavə edildi|Kitaplar eklendi
+Слишком много файлов.|Too many files.|Həddindən artıq fayl var.|Çok fazla dosya var.
+Некорректный выбор.|Invalid selection.|Yanlış seçim.|Geçersiz seçim.
+Исходный файл изменился при переносе.|Source file changed during transfer.|Köçürmə zamanı ilkin fayl dəyişdi.|Taşıma sırasında kaynak dosya değişti.
+Экспорт книг в ZIP|Export books to ZIP|Kitabları ZIP-ə ixrac et|Kitapları ZIP olarak dışa aktar
+Что экспортировать|What to export|Nə ixrac edilsin|Dışa aktarılacaklar
+Вся библиотека|Entire library|Bütün kitabxana|Tüm kitaplık
+Языки|Languages|Dillər|Diller
+Категории|Categories|Kateqoriyalar|Kategoriler
+Отдельные книги|Individual books|Ayrı-ayrı kitablar|Tek tek kitaplar
+Текущие результаты поиска|Current search results|Cari axtarış nəticələri|Geçerli arama sonuçları
+Выберите один или несколько вариантов|Select one or more options|Bir və ya bir neçə variant seçin|Bir veya daha fazla seçenek seçin
+Все файлы, включая KC и OPF|All files, including KC and OPF|KC və OPF daxil bütün fayllar|KC ve OPF dahil tüm dosyalar
+Структура папок будет сохранена. Исходные файлы не изменятся.|Folder structure will be preserved. Source files will not change.|Qovluq strukturu saxlanılacaq. İlkin fayllar dəyişməyəcək.|Klasör yapısı korunur. Kaynak dosyalar değişmez.
+Выберите книги для экспорта.|Choose books to export.|İxrac üçün kitabları seçin.|Dışa aktarılacak kitapları seçin.
+Не найдено файлов для экспорта|No files to export|İxrac üçün fayl tapılmadı|Dışa aktarılacak dosya bulunamadı
+Размер до сжатия.|Size before compression.|Sıxılmadan əvvəl ölçü.|Sıkıştırma öncesi boyut.
+Экспортировать|Export|İxrac et|Dışa aktar
+Создание ZIP…|Creating ZIP…|ZIP yaradılır…|ZIP oluşturuluyor…
+Архив ZIP сохранён|ZIP archive saved|ZIP arxivi saxlanıldı|ZIP arşivi kaydedildi
+Выберите ZIP-файл.|Choose a ZIP file.|ZIP faylı seçin.|ZIP dosyası seçin.
+Выберите место вне библиотеки.|Choose a location outside the library.|Kitabxanadan kənarda yer seçin.|Kitaplık dışında bir konum seçin.
+Книг|Books|Kitablar|Kitaplar
+Файлов|Files|Fayllar|Dosyalar
+Форматы|Formats|Formatlar|Biçimler
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

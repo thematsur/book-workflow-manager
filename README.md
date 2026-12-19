@@ -4,7 +4,7 @@
 
 A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
 
-**Version 1.3.0** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+**Version 1.3.1** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
 
 ## Install (once)
 
@@ -72,3 +72,14 @@ MIT license. See LICENSE.
 - The **Need attention** filter lists warnings separately from preparation completeness. Green means no detected issue, orange means attention needed, red means a required file is missing.
 - PDF header recognition accepts small leading prefixes (for example whitespace). PDF checks are structural heuristics, not full rendering or a guarantee that the entire file is valid.
 - The legacy priority field remains in existing local metadata for compatibility but is no longer displayed.
+
+
+## What is new in 1.3.1
+
+- Diagnostic groups with per-book counts and filters; authors are optional. Correct matching file names and DOC/DOCX extensions with a preview, individually or in bulk. Word validation recognizes actual CFB DOC streams (including embedded ZIP themes), OOXML, RTF, HTML, encrypted and ODT documents. Warnings can be dismissed for an unchanged file; required EPUB covers cannot be dismissed.
+- Add one or several books with prepared files selected through Finder. The folder structure is language/category/book. Uncategorized books use the stable folder `_Uncategorized`, localized in the UI. Assign a category later via the pencil in the card. Required file completeness, a category, and a marked embedded cover in required EPUB now determine readiness.
+- Selected prepared files are moved and renamed; input from inside the library is rejected to protect existing books. Cross-volume moves verify contents before deleting the original. Replaced files are retained as hidden recovery backups.
+- Category column and progressive scrolling; simpler card and filters. ZIP export of the entire library, selected languages/categories/books or search results, selecting formats or all files. ZIP preserves relative paths and does not change originals; choose a destination outside the library.
+- Installer re-registers the installed bundle with Launch Services and falls back to launching its executable if necessary.
+
+File validation is structural, not a full-render check. Batch operations report collisions and never intentionally overwrite other books. Native compilation and integration testing still require macOS.
