@@ -1,0 +1,15 @@
+{
+  "version": "1.2.0",
+  "commit": "362db61db6b5e118ef12a1884afb007190afb63a",
+  "files": {
+    "Install.command": "e2c3eebf257e069c44235ca53f40920cd39d4c8be21dd9199818984d36a0a56a",
+    "Source/Info.plist": "e69193d69232ffb3f7b6621fdfae99dcc730f53e04ffd4bd01770547a3dd6965",
+    "Source/index.html": "cea71c627c8a1122b155cf2b50fca69fd7d9b4c11eff7e4d729b7ef9b025833e",
+    "Source/main.swift": "7b2dc11881de0ae8e01ad57c4a3f48ec2f96d7d731f2c64c862da00323326aef",
+    "Source/manager.py": "13c8cb0a576832da59ba2dbbda157b8711cc531889b6df4c23f0e02173abd15e",
+    "Source/updater.py": "2feaaa75f8f57b84d9f0e5c2a5b573b06a807b421cef79a754c3c3d4c3043498",
+    "Source/translations.py": "8ea7ab09f8d47d9368e3aef2a84bb11a8f4eea01dad4422f6672d00828764442",
+    "Tests/test_manager.py": "e46059861585d4971883926c72a6f613830ff8897640133450e9407600adef31",
+    "Tests/test_updater.py": "a57c7ee726f537277c1fc34f8096f44bbbd3a02d7e9aacb67e659c9efb429e65"
+  }
+}
