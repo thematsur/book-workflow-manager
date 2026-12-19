@@ -370,6 +370,90 @@ Python 3 не найден. Повторите установку.|Python 3 not 
 Книг|Books|Kitablar|Kitaplar
 Файлов|Files|Fayllar|Dosyalar
 Форматы|Formats|Formatlar|Biçimler
+Действия с книгами|Book actions|Kitab əməliyyatları|Kitap işlemleri
+История изменений|Change history|Dəyişiklik tarixçəsi|Değişiklik geçmişi
+Статистика файлов|File statistics|Fayl statistikası|Dosya istatistikleri
+Действия|Actions|Əməliyyatlar|İşlemler
+Не опубликованные|Unpublished|Dərc edilməyənlər|Yayımlanmayanlar
+Ошибки публикации|Publication errors|Dərc xətaları|Yayınlama hataları
+Ошибка публикации|Publication error|Dərc xətası|Yayınlama hatası
+Остановить после текущей книги|Stop after current book|Cari kitabdan sonra dayandır|Geçerli kitaptan sonra durdur
+Выполнено|Completed|Tamamlandı|Tamamlandı
+Операция остановлена.|Operation stopped.|Əməliyyat dayandırıldı.|İşlem durduruldu.
+Выберите один или несколько файлов.|Select one or more files.|Bir və ya bir neçə fayl seçin.|Bir veya daha fazla dosya seçin.
+Без файлов|Without files|Faylsız|Dosyasız
+Проверка новых книг|Review new books|Yeni kitabları yoxlayın|Yeni kitapları gözden geçir
+Проверьте название, автора, язык и категорию. Файлы ещё не перемещены.|Review title, author, language and category. Files have not been moved yet.|Adı, müəllifi, dili və kateqoriyanı yoxlayın. Fayllar hələ köçürülməyib.|Başlık, yazar, dil ve kategoriyi kontrol edin. Dosyalar henüz taşınmadı.
+Проверьте повторяющиеся названия книг.|Check duplicate book names.|Təkrarlanan kitab adlarını yoxlayın.|Tekrarlanan kitap adlarını kontrol edin.
+Добавление книг|Adding books|Kitabların əlavə edilməsi|Kitap ekleme
+Изменить категорию|Change category|Kateqoriyanı dəyiş|Kategori değiştir
+Преобразовать в DOCX|Convert to DOCX|DOCX formatına çevir|DOCX biçimine dönüştür
+Преобразовать в DOCX?|Convert to DOCX?|DOCX formatına çevirilsin?|DOCX biçimine dönüştürülsün mü?
+Вставить JPG в EPUB|Embed JPG in EPUB|JPG-ni EPUB-a əlavə et|JPG dosyasını EPUB içine ekle
+Исправить названия файлов|Correct file names|Fayl adlarını düzəlt|Dosya adlarını düzelt
+Переместить в корзину|Move to Trash|Səbətə köçür|Çöp Sepetine taşı
+Опубликовать на сайте|Publish to website|Saytda dərc et|Sitede yayımla
+Выбрано|Selected|Seçilib|Seçildi
+Папки книг будут перемещены в системную корзину.|Book folders will be moved to the system Trash.|Kitab qovluqları sistem səbətinə köçürüləcək.|Kitap klasörleri sistem Çöp Sepetine taşınacak.
+Word или LibreOffice преобразует документ. Исходник сохраняется в скрытой резервной копии. Проверьте оформление.|Word or LibreOffice will convert the document. The original is kept in a hidden backup. Check the formatting.|Word və ya LibreOffice sənədi çevirəcək. Orijinal gizli ehtiyat nüsxədə saxlanılır. Tərtibatı yoxlayın.|Word veya LibreOffice belgeyi dönüştürür. Orijinal gizli yedekte saklanır. Biçimlendirmeyi kontrol edin.
+EPUB будет изменён. Сохраните резервную копию важных файлов.|The EPUB will be modified. Back up important files.|EPUB dəyişdiriləcək. Vacib faylların ehtiyat nüsxəsini saxlayın.|EPUB değiştirilecek. Önemli dosyaları yedekleyin.
+Папки выбранных книг будут перемещены. При совпадении названий операция пропускается.|Selected book folders will be moved. Name conflicts are skipped.|Seçilmiş kitab qovluqları köçürüləcək. Ad uyğun gəldikdə əməliyyat buraxılır.|Seçilen kitap klasörleri taşınacak. Ad çakışmaları atlanır.
+Отменить последнее переименование|Undo last rename|Son ad dəyişməsini geri al|Son yeniden adlandırmayı geri al
+Отменить последнее переименование?|Undo last rename?|Son ad dəyişməsi geri alınsın?|Son yeniden adlandırma geri alınsın mı?
+Отменено|Undone|Geri alındı|Geri alındı
+Отмена возможна, если папка не изменилась.|Undo is available if the folder has not changed.|Qovluq dəyişməyibsə geri alma mümkündür.|Klasör değişmediyse geri alınabilir.
+Изменение отменено|Change undone|Dəyişiklik geri alındı|Değişiklik geri alındı
+Публикация через API сайта (бета)|Website API publishing (beta)|Sayt API ilə dərc (beta)|Site API ile yayınlama (beta)
+Адрес сайта|Website address|Sayt ünvanı|Site adresi
+Войдите в отдельном окне администратора, затем закройте его и нажмите «Синхронизировать». Сессия хранится только до выхода из программы.|Sign in in the separate admin window, close it and choose Synchronize. The session lasts until the app exits.|Ayrı admin pəncərəsində daxil olun, sonra bağlayın və sinxronlaşdırın. Sessiya proqram bağlanana qədər saxlanılır.|Ayrı yönetici penceresinde oturum açın, kapatın ve eşitleyin. Oturum uygulama kapanana kadar saklanır.
+Настроить Supabase (только чтение)|Configure Supabase (read only)|Supabase-i qur (yalnız oxu)|Supabase ayarları (salt okunur)
+Войти на сайт|Sign in to website|Sayta daxil ol|Siteye giriş yap
+Вход на сайт|Website sign-in|Sayta giriş|Siteye giriş
+Сначала сохраните описание.|Save the description first.|Əvvəlcə təsviri saxlayın.|Önce açıklamayı kaydedin.
+Проверка данных сайта…|Checking website data…|Sayt məlumatları yoxlanılır…|Site verileri kontrol ediliyor…
+Выберите|Select|Seçin|Seçin
+Авторы на сайте|Website authors|Saytdakı müəlliflər|Sitedeki yazarlar
+Категория на сайте|Website category|Saytdakı kateqoriya|Sitedeki kategori
+Количество страниц|Page count|Səhifə sayı|Sayfa sayısı
+PNG, PDF, DOCX и EPUB будут отправлены на сайт. Запись может появиться до завершения загрузки. При сбое проверьте админ-панель.|PNG, PDF, DOCX and EPUB will be uploaded. The entry may appear before uploads finish. If an error occurs, check the admin panel.|PNG, PDF, DOCX və EPUB sayta göndəriləcək. Qeyd yükləmə tamamlanmadan görünə bilər. Xəta olarsa admin panelini yoxlayın.|PNG, PDF, DOCX ve EPUB yüklenecek. Kayıt yükleme bitmeden görünebilir. Hata olursa yönetim panelini kontrol edin.
+Продолжение незавершённой публикации.|Resume incomplete publishing.|Yarımçıq dərcin davamı.|Tamamlanmamış yayına devam.
+Опубликовать|Publish|Dərc et|Yayımla
+Выберите автора, категорию и количество страниц.|Select author, category and page count.|Müəllif, kateqoriya və səhifə sayını seçin.|Yazar, kategori ve sayfa sayısını seçin.
+Загрузка файлов… Не закрывайте программу.|Uploading files… Leave the app open.|Fayllar yüklənir… Proqramı bağlamayın.|Dosyalar yükleniyor… Uygulamayı kapatmayın.
+Файлы отправлены на сайт|Files uploaded to website|Fayllar sayta göndərildi|Dosyalar siteye yüklendi
+Следующая книга?|Next book?|Növbəti kitab?|Sonraki kitap?
+Документ обработан|Document processed|Sənəd işləndi|Belge işlendi
+Нет изменений для отмены.|No changes to undo.|Geri alınacaq dəyişiklik yoxdur.|Geri alınacak değişiklik yok.
+Папка изменилась. Безопасная отмена невозможна.|The folder has changed. Safe undo is unavailable.|Qovluq dəyişib. Təhlükəsiz geri alma mümkün deyil.|Klasör değişti. Güvenli geri alma mümkün değil.
+Установите Microsoft Word или LibreOffice.|Install Microsoft Word or LibreOffice.|Microsoft Word və ya LibreOffice quraşdırın.|Microsoft Word veya LibreOffice yükleyin.
+Конвертация не удалась. Исходный файл сохранён.|Conversion failed. The original file is preserved.|Çevirmə alınmadı. Orijinal fayl saxlanıldı.|Dönüştürme başarısız. Orijinal dosya korundu.
+Укажите HTTPS-адрес сайта без пути.|Enter an HTTPS website address without a path.|Yolsuz HTTPS sayt ünvanı daxil edin.|Yol içermeyen HTTPS site adresi girin.
+Войдите в админ-панель сайта.|Sign in to the website admin panel.|Saytın admin panelinə daxil olun.|Site yönetim paneline giriş yapın.
+Некорректный адрес API.|Invalid API address.|Yanlış API ünvanı.|Geçersiz API adresi.
+Проверьте вход и права.|Check sign-in and permissions.|Giriş və icazələri yoxlayın.|Oturumu ve izinleri kontrol edin.
+Не удалось получить ответ API сайта. Проверьте подключение.|Website API did not respond. Check connection.|Sayt API cavab vermədi. Bağlantını yoxlayın.|Site API yanıt vermedi. Bağlantıyı kontrol edin.
+Неожиданный адрес загрузки файла.|Unexpected file upload address.|Gözlənilməz fayl yükləmə ünvanı.|Beklenmeyen dosya yükleme adresi.
+Загрузка файла не удалась.|File upload failed.|Fayl yüklənmədi.|Dosya yüklenemedi.
+Неизвестная структура каталога сайта.|Unrecognized website catalog structure.|Sayt kataloqunun strukturu tanınmadı.|Site katalog yapısı tanınmadı.
+Неизвестное количество книг на сайте.|Unknown website book count.|Saytdakı kitab sayı məlum deyil.|Sitedeki kitap sayısı bilinmiyor.
+Каталог изменился. Повторите синхронизацию.|Catalog changed. Synchronize again.|Kataloq dəyişdi. Yenidən sinxronlaşdırın.|Katalog değişti. Yeniden eşitleyin.
+Не удалось загрузить полный каталог сайта.|Could not retrieve the complete website catalog.|Tam sayt kataloqu yüklənmədi.|Site kataloğunun tamamı alınamadı.
+Сайт поддерживает четыре языка: az, en, ru, tr.|The website supports four languages: az, en, ru, tr.|Sayt dörd dili dəstəkləyir: az, en, ru, tr.|Site dört dili destekler: az, en, ru, tr.
+Заполните описание и категорию книги.|Provide the book description and category.|Kitabın təsvirini və kateqoriyasını doldurun.|Kitap açıklamasını ve kategorisini doldurun.
+Для публикации нужны все шесть файлов без дубликатов.|All six files are required with no duplicates.|Dərc üçün təkrarsız altı fayl tələb olunur.|Yayın için altı dosyanın tümü gerekir, tekrar olmamalıdır.
+Исправьте формат и замечания перед публикацией|Correct format and warnings before publishing|Dərcdən əvvəl formatı və qeydləri düzəldin|Yayın öncesi biçimi ve uyarıları düzeltin
+Неизвестен результат создания книги. Проверьте админ-панель; повторная публикация заблокирована.|Book creation outcome is unknown. Check the admin panel; repeat publishing is blocked.|Kitabın yaradılması nəticəsi məlum deyil. Admin panelini yoxlayın; təkrar dərc bloklanıb.|Kitap oluşturma sonucu bilinmiyor. Yönetim panelini kontrol edin; tekrar yayın engellendi.
+На сайте уже есть книга с таким названием. Проверьте совпадение.|A book with this title already exists on the website. Check the match.|Saytda bu adda kitab var. Uyğunluğu yoxlayın.|Sitede bu başlıkta kitap zaten var. Eşleşmeyi kontrol edin.
+Книга уже опубликована.|Book already published.|Kitab artıq dərc olunub.|Kitap zaten yayımlandı.
+Созданная запись не найдена. Проверьте админ-панель.|Created entry not found. Check the admin panel.|Yaradılmış qeyd tapılmadı. Admin panelini yoxlayın.|Oluşturulan kayıt bulunamadı. Yönetim panelini kontrol edin.
+Укажите количество страниц.|Enter page count.|Səhifə sayını daxil edin.|Sayfa sayısını girin.
+Выберите авторов на сайте.|Select website authors.|Saytdakı müəllifləri seçin.|Sitedeki yazarları seçin.
+Выберите автора и категорию на сайте.|Select website author and category.|Saytdakı müəllifi və kateqoriyanı seçin.|Sitedeki yazar ve kategoriyi seçin.
+Проверьте админ-панель; повторная публикация заблокирована.|Check the admin panel; repeat publishing is blocked.|Admin panelini yoxlayın; təkrar dərc bloklanıb.|Yönetim panelini kontrol edin; tekrar yayın engellendi.
+Книга изменилась после начала публикации. Проверьте админ-панель.|Book changed after publishing began. Check the admin panel.|Dərc başlayandan sonra kitab dəyişib. Admin panelini yoxlayın.|Yayın başladıktan sonra kitap değişti. Yönetim panelini kontrol edin.
+Файл изменился при публикации.|File changed during publishing.|Dərc zamanı fayl dəyişdi.|Yayın sırasında dosya değişti.
+Неизвестная структура ответа загрузки.|Unrecognized upload response structure.|Yükləmə cavabının strukturu tanınmadı.|Yükleme yanıt yapısı tanınmadı.
+Загрузка завершена, но сайт не подтвердил все форматы. Проверьте админ-панель.|Upload finished but website did not confirm all formats. Check the admin panel.|Yükləmə bitdi, lakin sayt bütün formatları təsdiqləmədi. Admin panelini yoxlayın.|Yükleme bitti fakat site tüm biçimleri doğrulamadı. Yönetim panelini kontrol edin.
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

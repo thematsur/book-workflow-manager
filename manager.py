@@ -21,6 +21,7 @@ import tempfile
 import unicodedata
 import urllib.parse
 import urllib.request
+import urllib.error
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -28,7 +29,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -287,6 +288,8 @@ def catalog_state(data_dir):
     db=sqlite3.connect(str(data_dir/"catalog.sqlite3"),timeout=15)
     db.row_factory=sqlite3.Row
     db.executescript("""
+      CREATE TABLE IF NOT EXISTS operations(id INTEGER PRIMARY KEY, label TEXT, old_path TEXT, new_path TEXT, stamp TEXT, created TEXT, undone INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS publication(site TEXT, book_id TEXT, remote_id TEXT, status TEXT, completed TEXT, fingerprint TEXT, PRIMARY KEY(site,book_id));
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS book_state(id TEXT PRIMARY KEY, priority TEXT NOT NULL DEFAULT 'normal', online_id TEXT);
       CREATE TABLE IF NOT EXISTS online_books(id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL, language TEXT NOT NULL);
@@ -368,13 +371,14 @@ def load_formats(db):
 
 def scan(db):
     load_formats(db)
-    meta={"formats":list(FORMATS),"requiredFormats":list(REQUIRED),"integration":{"connected":bool(get_setting(db,"sync_url")),"name":get_setting(db,"site_name")}}
+    meta={"formats":list(FORMATS),"requiredFormats":list(REQUIRED),"integration":{"connected":bool(get_setting(db,"sync_url") or get_setting(db,"admin_url")),"name":get_setting(db,"site_name"),"adminUrl":get_setting(db,"admin_url")}}
     root=get_setting(db,"root")
     if not root: return {"root":"","books":[],"languages":[],"synced":get_setting(db,"last_sync"),**meta}
     root=root_of(db)
     states={r["id"]:dict(r) for r in db.execute("SELECT * FROM book_state")}
     idx=online_index(db); synced=get_setting(db,"last_sync")
     books=[]; hierarchy=[]; errors=[];cache=ValidationCache(db)
+    publications={r["book_id"]:dict(r) for r in db.execute("SELECT * FROM publication WHERE site=?",(get_setting(db,"admin_url"),))}
     for lang in subdirs(root):
         categories=[]
         for cat in subdirs(lang):
@@ -386,6 +390,11 @@ def scan(db):
                     state=states.get(b["id"],{})
                     b["priority"]=state.get("priority","normal")
                     b["online"]=online_status(b,state,idx,synced)
+                    publication=publications.get(b["id"])
+                    if publication:
+                        b["publication"]=publication["status"]
+                        if publication["status"] in ("creating","partial","completing","verifying"):b["online"]={"status":"publish-error","candidates":[]}
+                        elif publication["status"]=="published" and not synced:b["online"]={"status":"published","id":publication["remote_id"],"candidates":[]}
                     books.append(b)
                 except (OSError,ManagerError) as e: errors.append(str(e))
         hierarchy.append({"name":lang.name,"categories":categories})
@@ -829,11 +838,11 @@ def sync_config(db,args):
             if obj.get("role")!="anon": raise ValueError()
         except Exception: raise ManagerError("Разрешён только publishable или legacy anon ключ. Не используйте service_role.")
     else: raise ManagerError("Разрешён только publishable или legacy anon ключ.")
-    if (get_setting(db,"sync_url"),get_setting(db,"sync_view","published_books")) != (url,view):
+    if get_setting(db,"admin_url") or (get_setting(db,"sync_url"),get_setting(db,"sync_view","published_books")) != (url,view):
         db.execute("DELETE FROM online_books")
         db.execute("UPDATE book_state SET online_id=NULL")
         put_setting(db,"last_sync","")
-    put_setting(db,"site_name",str(args.get("name",get_setting(db,"site_name"))).strip()[:100]);put_setting(db,"sync_url",url);put_setting(db,"sync_key",key);put_setting(db,"sync_view",view);db.commit()
+    put_setting(db,"admin_url","");put_setting(db,"site_name",str(args.get("name",get_setting(db,"site_name"))).strip()[:100]);put_setting(db,"sync_url",url);put_setting(db,"sync_key",key);put_setting(db,"sync_view",view);db.commit()
     return True
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -869,6 +878,287 @@ def sync_remote(db):
         put_setting(db,"last_sync",now())
     return {"count":len(rows),"synced":get_setting(db,"last_sync")}
 
+def journal(db, label, old="", new="", stamp=""):
+    with db:
+        db.execute("INSERT INTO operations(label,old_path,new_path,stamp,created) VALUES(?,?,?,?,?)",(label,old,new,stamp,now()))
+
+def folder_signature(folder):
+    # Record names and revisions (including hidden backups) for a conservative undo.
+    h=hashlib.sha256()
+    for p in sorted(folder.iterdir(),key=lambda p:p.name):
+        st=p.lstat()
+        h.update(json.dumps([p.name,st.st_ino,st.st_size,st.st_mtime_ns],ensure_ascii=False).encode())
+    return h.hexdigest()
+
+def rename_logged(db,root,folder,title,author,parent=None):
+    old=str(folder.relative_to(root))
+    canonical=all(same_name(p.stem,folder.name) for ps in file_matches(folder).values() for p in ps)
+    dst=rename_book(folder,title,author,parent)
+    new=str(dst.relative_to(root))
+    if old!=new:journal(db,"rename" if canonical else "rename-manual",old,new,folder_signature(dst))
+    return new
+
+def undo_rename(db):
+    row=db.execute("SELECT * FROM operations WHERE label='rename' AND undone=0 ORDER BY id DESC LIMIT 1").fetchone()
+    if not row:raise ManagerError("Нет изменений для отмены.")
+    root=root_of(db);folder=locate(root,row["new_path"])
+    old=locate(root,row["old_path"],exists=False)
+    if folder_signature(folder)!=row["stamp"] or old.exists() or not old.parent.is_dir():
+        raise ManagerError("Папка изменилась. Безопасная отмена невозможна.")
+    title,author=split_name(old.name)
+    dst=rename_book(folder,title,author,old.parent)
+    with db:db.execute("UPDATE operations SET undone=1 WHERE id=?",(row["id"],))
+    return {"path":str(dst.relative_to(root))}
+
+def convert_word(folder):
+    src=selected_file(folder,"docx")
+    if len(file_matches(folder)["docx"])!=1:raise ManagerError("Несколько файлов этого типа. Сначала устраните неоднозначность.")
+    actual=inspect_file(src,src.stat().st_size).get("actualFormat")
+    if actual=="docx":
+        if src.suffix.lower()==".docx":return False
+        move_safe(src,src.with_suffix(".docx"));return True
+    if actual not in ("doc","rtf","html","odt"):raise ManagerError("Не распознан формат Word")
+    dest=folder/(folder.name+".docx")
+    if path_collision(src,dest):raise ManagerError("Файл уже существует.")
+    before=file_stamp(src)
+    with tempfile.TemporaryDirectory(prefix="bwm-word-") as tmp:
+        tmp=Path(tmp); staged=tmp/("original."+actual); shutil.copy2(src,staged)
+        out=tmp/"output";out.mkdir(); converted=out/"original.docx"
+        libre=Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
+        try:
+            if libre.is_file():
+                subprocess.run([str(libre),"-env:UserInstallation="+(tmp/"profile").as_uri(),"--headless","--convert-to","docx:Office Open XML Text","--outdir",str(out),str(staged)],timeout=180,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            elif Path("/Applications/Microsoft Word.app").is_dir():
+                script="""on run argv
+set src to POSIX file (item 1 of argv) as text
+set dst to POSIX file (item 2 of argv) as text
+tell application "Microsoft Word"
+set d to open file name src
+try
+save as d file name dst file format format document default
+close d saving no
+on error errMsg number errNum
+try
+close d saving no
+end try
+error errMsg number errNum
+end try
+end tell
+end run"""
+                subprocess.run(["/usr/bin/osascript","-e",script,str(staged),str(converted)],timeout=180,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            else:raise ManagerError("Установите Microsoft Word или LibreOffice.")
+        except (subprocess.SubprocessError,OSError):raise ManagerError("Конвертация не удалась. Исходный файл сохранён.")
+        if not converted.is_file() or inspect_file(converted,converted.stat().st_size).get("actualFormat")!="docx" or file_stamp(src)!=before:
+            raise ManagerError("Конвертация не удалась. Исходный файл сохранён.")
+        backup=folder/(".bookworkflow-converted-"+os.urandom(8).hex()+"-"+src.name)
+        src.rename(backup)
+        try:transfer_file(converted,dest)
+        except Exception:
+            if not src.exists():backup.rename(src)
+            raise
+    return True
+
+def site_origin(value):
+    p=urllib.parse.urlparse(str(value).strip().rstrip("/"))
+    if p.scheme!="https" or not p.hostname or p.username or p.password or p.port or p.path or p.query or p.fragment or not re.fullmatch(r"[a-zA-Z0-9.-]+",p.hostname):
+        raise ManagerError("Укажите HTTPS-адрес сайта без пути.")
+    return "https://"+p.hostname
+
+def site_config(db,a):
+    url=site_origin(a.get("url",""))
+    if url!=get_setting(db,"admin_url"):
+        with db:
+            db.execute("DELETE FROM online_books")
+            db.execute("UPDATE book_state SET online_id=NULL")
+            put_setting(db,"last_sync","")
+    with db:
+        put_setting(db,"admin_url",url)
+        put_setting(db,"site_name",str(a.get("name","")).strip()[:100])
+        put_setting(db,"sync_url","");put_setting(db,"sync_key","")
+    return {"url":url}
+
+def cookie_header(cookies,origin,path):
+    host=urllib.parse.urlparse(origin).hostname
+    vals=[]
+    for c in cookies:
+        domain=str(c.get("domain","")).lower()
+        if host!=domain.lstrip(".") and not (domain.startswith(".") and host.endswith(domain)):continue
+        cp=str(c.get("path","/"))
+        if not (path==cp or path.startswith(cp.rstrip("/")+"/")):continue
+        name=str(c.get("name",""));value=str(c.get("value",""))
+        if not re.fullmatch(r"[^\s;=\x00-\x1f\x7f]+",name) or re.search(r"[\r\n;\x00-\x1f\x7f]",value):continue
+        vals.append((len(cp),name+"="+value))
+    return "; ".join(x[1] for x in sorted(vals,reverse=True))
+
+class SiteAPI:
+    def __init__(self,db,a):
+        self.origin=site_origin(get_setting(db,"admin_url"))
+        if a.get("sessionOrigin")!=self.origin:raise ManagerError("Войдите в админ-панель сайта.")
+        self.cookies=a.get("sessionCookies",[])
+        if not self.cookies:raise ManagerError("Войдите в админ-панель сайта.")
+        self.opener=urllib.request.build_opener(NoRedirect())
+    def json(self,path,payload=None):
+        if not path.startswith("/api/") or path.startswith("//"):raise ManagerError("Некорректный адрес API.")
+        headers={"Accept":"application/json","Origin":self.origin,"Referer":self.origin+"/admin/books"}
+        cookie=cookie_header(self.cookies,self.origin,path.split("?")[0])
+        if cookie:headers["Cookie"]=cookie
+        data=None
+        if payload is not None:
+            headers["Content-Type"]="application/json"
+            data=json.dumps(payload,ensure_ascii=False).encode()
+        try:
+            req=urllib.request.Request(self.origin+path,data=data,headers=headers,method="POST" if data is not None else "GET")
+            with self.opener.open(req,timeout=40) as rep:
+                result=json.loads(rep.read(16*1024*1024))
+            if not isinstance(result,(dict,list)):raise ValueError()
+            return result
+        except urllib.error.HTTPError as e:
+            raise ManagerError("API: HTTP "+str(e.code)+". Проверьте вход и права.")
+        except Exception:raise ManagerError("Не удалось получить ответ API сайта. Проверьте подключение.")
+    def upload(self,url,file):
+        p=urllib.parse.urlparse(url)
+        if p.scheme!="https" or not p.hostname or not p.hostname.endswith(".r2.cloudflarestorage.com") or p.username or p.password or p.port:
+            raise ManagerError("Неожиданный адрес загрузки файла.")
+        try:
+            with file.open("rb") as f:
+                req=urllib.request.Request(url,data=f,method="PUT",headers={"Content-Length":str(file.stat().st_size)})
+                with self.opener.open(req,timeout=180) as rep:
+                    if not 200<=rep.status<300:raise ValueError()
+        except Exception:raise ManagerError("Загрузка файла не удалась.")
+    def books(self,language):
+        rows=[];ids=set();total=None
+        for page in range(10000):
+            q=urllib.parse.urlencode({"page":page,"limit":100,"withTotal":"true","language":language})
+            res=self.json("/api/books?"+q)
+            batch=res.get("books") if isinstance(res,dict) else None
+            if not isinstance(batch,list):raise ManagerError("Неизвестная структура каталога сайта.")
+            t=res.get("total",res.get("totalCount"))
+            if not isinstance(t,int) or t<0:raise ManagerError("Неизвестное количество книг на сайте.")
+            if total is None:total=t
+            if total!=t:raise ManagerError("Каталог изменился. Повторите синхронизацию.")
+            for b in batch:
+                if not isinstance(b,dict) or not all(isinstance(b.get(k),str) and b[k] for k in ("id","title","language")) or b["id"] in ids or lang_code(b["language"])!=language:
+                    raise ManagerError("Неизвестная структура каталога сайта.")
+                ids.add(b["id"]);rows.append(b)
+            if len(rows)==total:return rows
+            if not batch or len(rows)>total:raise ManagerError("Не удалось загрузить полный каталог сайта.")
+        raise ManagerError("Не удалось загрузить полный каталог сайта.")
+    def entities(self,kind,language):
+        res=self.json("/api/"+kind+"?"+urllib.parse.urlencode({"language":language}))
+        rows=res.get(kind) if isinstance(res,dict) else res
+        if not isinstance(rows,list):raise ManagerError("Неизвестная структура каталога сайта.")
+        out=[]
+        for r in rows:
+            if not isinstance(r,dict) or not isinstance(r.get("name"),str) or not isinstance(r.get("id"),str):raise ManagerError("Неизвестная структура каталога сайта.")
+            if lang_code(r.get("language_code",r.get("language",language)))==language:out.append({"id":r["id"],"name":r["name"]})
+        return out
+
+def api_sync(db,api):
+    root=root_of(db)
+    codes=sorted({lang_code(p.name) for p in subdirs(root)})
+    if not codes or any(x not in LANGS for x in codes):raise ManagerError("Сайт поддерживает четыре языка: az, en, ru, tr.")
+    rows=[]; ids=set()
+    for code in codes:
+        for b in api.books(code):
+            if b["id"] in ids:raise ManagerError("Повторяющийся идентификатор опубликованной книги.")
+            ids.add(b["id"]); rows.append((b["id"],b["title"],str(b.get("author") or ""),b["language"]))
+    with db:
+        db.execute("DELETE FROM online_books")
+        db.executemany("INSERT INTO online_books VALUES(?,?,?,?)",rows)
+        put_setting(db,"last_sync",now())
+    return {"count":len(rows)}
+
+def publish_files(db,root,folder,b):
+    desc,warn=read_description(folder)
+    if warn or not desc.strip() or b["category"]==UNCATEGORIZED:raise ManagerError("Заполните описание и категорию книги.")
+    paths={}
+    for k in BASE_FORMATS:
+        if len(file_matches(folder)[k])!=1:raise ManagerError("Для публикации нужны все шесть файлов без дубликатов.")
+        p=selected_file(folder,k);r=inspect_file(p,p.stat().st_size)
+        if not p.stat().st_size or r.get("issue") or (k=="docx" and (p.suffix.lower()!=".docx" or r.get("actualFormat")!="docx")):
+            raise ManagerError("Исправьте формат и замечания перед публикацией: "+k.upper())
+        paths[k]=p
+    return desc,paths
+
+def publication_prepare(db,a):
+    root,folder,b=get_book(db,a.get("path"),True)
+    desc,paths=publish_files(db,root,folder,b)
+    api=SiteAPI(db,a)
+    code=b["languageCode"]
+    if code not in LANGS:raise ManagerError("Сайт поддерживает четыре языка: az, en, ru, tr.")
+    pending=db.execute("SELECT * FROM publication WHERE site=? AND book_id=?",(api.origin,b["id"])).fetchone()
+    # Uncertain POST outcomes require manual resolution; never create another record automatically.
+    if pending and pending["status"] in ("creating","completing","verifying"):raise ManagerError("Неизвестен результат создания книги. Проверьте админ-панель; повторная публикация заблокирована.")
+    rows=api.books(code)
+    duplicates=[r for r in rows if norm(r["title"])==norm(b["title"]) and (not pending or r["id"]!=pending["remote_id"])]
+    if duplicates:raise ManagerError("На сайте уже есть книга с таким названием. Проверьте совпадение.")
+    if pending and pending["status"]=="published":raise ManagerError("Книга уже опубликована.")
+    if pending and not any(r["id"]==pending["remote_id"] for r in rows):
+        raise ManagerError("Созданная запись не найдена. Проверьте админ-панель.")
+    authors=api.entities("authors",code);categories=api.entities("categories",code)
+    return {"authors":authors,"categories":categories,"author":b["author"],"category":b["category"],"title":b["title"],"pdfPath":str(paths["pdf"]),"resume":bool(pending)}
+
+def publication_run(db,a):
+    root,folder,b=get_book(db,a.get("path"),True)
+    description,paths=publish_files(db,root,folder,b)
+    api=SiteAPI(db,a);code=b["languageCode"]
+    if code not in LANGS:raise ManagerError("Сайт поддерживает четыре языка: az, en, ru, tr.")
+    pages=a.get("pages")
+    if not isinstance(pages,int) or not 0<pages<=1000000:raise ManagerError("Укажите количество страниц.")
+    ids=a.get("authorIds",[])
+    if not isinstance(ids,list) or not ids or len(ids)!=len(set(ids)):raise ManagerError("Выберите авторов на сайте.")
+    authors={r["id"]:r for r in api.entities("authors",code)}
+    categories={r["id"]:r for r in api.entities("categories",code)}
+    if any(x not in authors for x in ids) or a.get("categoryId") not in categories:raise ManagerError("Выберите автора и категорию на сайте.")
+    row=db.execute("SELECT * FROM publication WHERE site=? AND book_id=?",(api.origin,b["id"])).fetchone()
+    if row and row["status"] in ("creating","completing","verifying","published"):raise ManagerError("Проверьте админ-панель; повторная публикация заблокирована.")
+    rows=api.books(code)
+    if any(norm(r["title"])==norm(b["title"]) and (not row or r["id"]!=row["remote_id"]) for r in rows):
+        raise ManagerError("На сайте уже есть книга с таким названием. Проверьте совпадение.")
+    stamps={k:file_stamp(v) for k,v in paths.items()}
+    payload={"title":b["title"],"language":code,"description":description,"pages":pages,"category_id":a["categoryId"],"authors":[{"name":authors[x]["name"],"author_id":x} for x in ids]}
+    fingerprint=hashlib.sha256(json.dumps([payload,stamps],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    if row:
+        rid=row["remote_id"];completed=json.loads(row["completed"])
+        if row["fingerprint"]!=fingerprint or not any(r["id"]==rid for r in rows):raise ManagerError("Книга изменилась после начала публикации. Проверьте админ-панель.")
+    else:
+        # Commit an intent before POST. A lost response is never automatically retried.
+        with db:db.execute("INSERT INTO publication VALUES(?,?,?,?,?,?)",(api.origin,b["id"],"","creating","[]",fingerprint))
+        result=api.json("/api/books",payload)
+        rid=result.get("book",{}).get("id","") if isinstance(result,dict) else ""
+        if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}",str(rid)):raise ManagerError("Неизвестен результат создания книги. Проверьте админ-панель; повторная публикация заблокирована.")
+        completed=[]
+        with db:db.execute("UPDATE publication SET remote_id=?,status='partial' WHERE site=? AND book_id=?",(rid,api.origin,b["id"]))
+    for kind in ("png","pdf","docx","epub"):
+        if kind in completed:continue
+        path=paths[kind]
+        if file_stamp(path)!=stamps[kind]:raise ManagerError("Файл изменился при публикации.")
+        endpoint="/api/books/"+rid+("/cover" if kind=="png" else "/files")
+        args={"filename":path.name}
+        if kind!="png":args["format"]=kind
+        signed=api.json(endpoint+"/presign",args)
+        if not isinstance(signed,dict) or any(not isinstance(signed.get(k),str) or not signed[k] for k in ("uploadUrl","filePath","publicUrl")):
+            raise ManagerError("Неизвестная структура ответа загрузки.")
+        api.upload(signed["uploadUrl"],path)
+        if file_stamp(path)!=stamps[kind]:raise ManagerError("Файл изменился при публикации.")
+        # A lost complete response could create duplicate file rows. Require manual review.
+        with db:db.execute("UPDATE publication SET status='completing' WHERE site=? AND book_id=?",(api.origin,b["id"]))
+        api.json(endpoint+"/complete",dict(args,filePath=signed["filePath"],publicUrl=signed["publicUrl"],size=path.stat().st_size))
+        completed.append(kind)
+        with db:db.execute("UPDATE publication SET completed=?,status='partial' WHERE site=? AND book_id=?",(json.dumps(completed),api.origin,b["id"]))
+    # Verify the final record using the observed list endpoint and known response keys.
+    with db:db.execute("UPDATE publication SET status='verifying' WHERE site=? AND book_id=?",(api.origin,b["id"]))
+    updated=next((r for r in api.books(code) if r["id"]==rid),None)
+    if not updated or not isinstance(updated.get("formats"),(dict,list)) or not all(k in updated["formats"] for k in ("pdf","docx","epub")) or not isinstance(updated.get("coverImage"),str) or not updated["coverImage"] or "placeholder" in updated["coverImage"].lower():
+        raise ManagerError("Загрузка завершена, но сайт не подтвердил все форматы. Проверьте админ-панель.")
+    # The existing API exposes records before all uploads. Do not claim atomic publication.
+    with db:
+        db.execute("UPDATE publication SET status='published' WHERE site=? AND book_id=?",(api.origin,b["id"]))
+        db.execute("INSERT OR REPLACE INTO online_books VALUES(?,?,?,?)",(rid,b["title"],b["author"],code))
+        db.execute("INSERT INTO book_state(id,online_id) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET online_id=excluded.online_id",(b["id"],rid))
+    return {"id":rid}
+
+
 def dispatch(db,a):
     load_formats(db)
     action=a.get("action")
@@ -876,7 +1166,7 @@ def dispatch(db,a):
         put_setting(db,"required_formats",json.dumps(validate_formats(a.get("formats"))));db.commit();return {}
     if action=="disconnect_site":
         with db:
-            for k in ("sync_url","sync_key","sync_view","site_name","last_sync"): db.execute("DELETE FROM settings WHERE key=?",(k,))
+            for k in ("sync_url","sync_key","sync_view","site_name","last_sync","admin_url"): db.execute("DELETE FROM settings WHERE key=?",(k,))
             db.execute("DELETE FROM online_books")
             db.execute("UPDATE book_state SET online_id=NULL")
         return {}
@@ -886,10 +1176,17 @@ def dispatch(db,a):
 
     if action=="set_root": return {"root":set_root(db,a["source"])}
     if action=="scan": return scan(db)
-    if action=="settings": return {"name":get_setting(db,"site_name"),"url":get_setting(db,"sync_url"),"view":get_setting(db,"sync_view","published_books"),"hasKey":bool(get_setting(db,"sync_key")),"synced":get_setting(db,"last_sync")}
+    if action=="settings": return {"adminUrl":get_setting(db,"admin_url"),"name":get_setting(db,"site_name"),"url":get_setting(db,"sync_url"),"view":get_setting(db,"sync_view","published_books"),"hasKey":bool(get_setting(db,"sync_key")),"synced":get_setting(db,"last_sync")}
     if action=="sync_config": sync_config(db,a);return {}
+    if action=="admin_config":return site_config(db,a)
+    if action=="api_sync":return api_sync(db,SiteAPI(db,a))
+    if action=="publish_prepare":return publication_prepare(db,a)
+    if action=="publish_run":return publication_run(db,a)
+    if action=="history":return {"rows":[dict(r) for r in db.execute("SELECT * FROM operations ORDER BY id DESC LIMIT 100")]}
+    if action=="undo_rename":return undo_rename(db)
     if action=="sync": return sync_remote(db)
-    if action=="create": return create_book(root_of(db),a)
+    if action=="create":
+        result=create_book(root_of(db),a);journal(db,"create",result["path"]);return result
     if action in ("correction_plan","correct_files"):
         root=root_of(db);plan,conflicts=correction_plan(root,a.get("paths"),a.get("code"))
         if action=="correction_plan":
@@ -943,7 +1240,8 @@ def dispatch(db,a):
     if action=="open_file": return {"openPath":str(selected_file(folder,a["kind"]))}
     if action=="image": return {"data":thumb(selected_file(folder,a["kind"]),int(a.get("limit",400)))}
     if action=="save_description": return {"name":save_desc(folder,a.get("text"))}
-    if action=="attach": return {"name":move_ready(root,folder,a["kind"],a["source"],bool(a.get("replace",False)))}
+    if action=="attach":
+        name=move_ready(root,folder,a["kind"],a["source"],bool(a.get("replace",False)));journal(db,"attach",a["path"]);return {"name":name}
     if action=="ignore_warning":
         p=selected_file(folder,a["kind"]);result=inspect_file(p,p.stat().st_size)
         if result.get("severity")!="warning" or not result.get("issue") or a["kind"]=="epub":raise ManagerError("Это замечание нельзя игнорировать.")
@@ -955,9 +1253,14 @@ def dispatch(db,a):
         return {"old":str(folder.relative_to(root)),"new":str(target.relative_to(root)),"changes":[[x.name,y.name] for x,y in changes]}
     if action=="rename":
         parent=category_folder(root,a.get("language"),a.get("category"),create=True) if "language" in a else folder.parent
-        target=rename_book(folder,a.get("title"),a.get("author"),parent);return {"path":str(target.relative_to(root))}
+        return {"path":rename_logged(db,root,folder,a.get("title"),a.get("author"),parent)}
+    if action=="convert_word":
+        done=convert_word(folder)
+        if done:journal(db,"convert",str(folder.relative_to(root)))
+        return {"changed":done}
+    if action=="trash_prepare":return {"trashPath":str(folder)}
     if action=="embed_cover":
-        embed_cover(selected_file(folder,"epub"),selected_file(folder,"jpg"));return {}
+        embed_cover(selected_file(folder,"epub"),selected_file(folder,"jpg"));journal(db,"cover",a["path"]);return {}
     if action=="priority":
         v=a.get("priority")
         if v not in ("high","normal","low"): raise ManagerError("Некорректный приоритет.")

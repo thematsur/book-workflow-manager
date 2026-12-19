@@ -313,4 +313,80 @@ class TestManager(unittest.TestCase):
             with self.assertRaises(m.ManagerError):m.sync_remote(self.db)
         self.assertEqual(self.find()["online"]["status"],"published")
 
+    def test_journal_undo_and_revision_guard(self):
+        old=self.find()["path"]
+        r=m.dispatch(self.db,{"action":"rename","path":old,"title":"Changed","author":"Author"})
+        self.assertTrue((self.root/r["path"]).is_dir())
+        self.assertEqual(m.dispatch(self.db,{"action":"history"})["rows"][0]["label"],"rename")
+        self.assertEqual(m.dispatch(self.db,{"action":"undo_rename"})["path"],old)
+        r=m.dispatch(self.db,{"action":"rename","path":old,"title":"Again","author":"Author"})
+        (self.root/r["path"]/"note.txt").write_text("changed")
+        with self.assertRaises(m.ManagerError):m.undo_rename(self.db)
+        self.assertTrue((self.root/r["path"]).is_dir())
+
+    def test_true_docx_extension_conversion(self):
+        old=self.a/(self.a.name+".docx");new=old.with_suffix(".doc");old.rename(new)
+        before=new.read_bytes()
+        self.assertTrue(m.convert_word(self.a))
+        self.assertEqual(old.read_bytes(),before);self.assertFalse(new.exists())
+        self.assertFalse(m.convert_word(self.a))
+        old.write_bytes(b"invalid")
+        with self.assertRaises(m.ManagerError):m.convert_word(self.a)
+        self.assertEqual(old.read_bytes(),b"invalid")
+
+    def test_site_session_scope_and_pagination(self):
+        m.site_config(self.db,{"url":"https://www.example.org","name":"Test"})
+        with self.assertRaises(m.ManagerError):m.SiteAPI(self.db,{"sessionOrigin":"https://other.example","sessionCookies":[{}]})
+        cookies=[{"name":"session","value":"placeholder","domain":".example.org","path":"/"},
+                 {"name":"bad","value":"x","domain":"evil.example","path":"/"},
+                 {"name":"admin","value":"y","domain":"www.example.org","path":"/admin"}]
+        self.assertEqual(m.cookie_header(cookies,"https://www.example.org","/api/books"),"session=placeholder")
+        api=m.SiteAPI(self.db,{"sessionOrigin":"https://www.example.org","sessionCookies":cookies})
+        b={"id":"1","title":"Book","language":"en"}
+        with patch.object(api,"json",side_effect=[{"books":[b],"total":2},{"books":[dict(b,id="2")],"total":2}]):self.assertEqual(len(api.books("en")),2)
+        with patch.object(api,"json",side_effect=[{"books":[b],"total":2},{"books":[b],"total":2}]):
+            with self.assertRaises(m.ManagerError):api.books("en")
+        with self.assertRaises(m.ManagerError):api.upload("https://example.org/anything",self.a/"not-a-file")
+
+    def test_publish_flow_and_no_repeat(self):
+        # Only fake API calls; never use the production site.
+        m.embed_cover(self.a/(self.a.name+".epub"),self.a/(self.a.name+".jpg"))
+        b=self.find();rid="11111111-1111-4111-8111-111111111111"
+        m.site_config(self.db,{"url":"https://www.example.org"})
+        class Fake:
+            origin="https://www.example.org"
+            def __init__(self):self.created=False;self.sent=[];self.calls=[]
+            def entities(self,kind,language):return [{"id":kind,"name":"Example"}]
+            def books(self,language):
+                return [{"id":rid,"title":b["title"],"language":"az","formats":{k:"url" for k in self.sent},"coverImage":"/cover.png" if "png" in self.sent else "/placeholder.svg"}] if self.created else []
+            def json(self,path,payload):
+                self.calls.append((path,payload))
+                if path=="/api/books":self.created=True;return {"book":{"id":rid}}
+                if path.endswith("/presign"):return {"uploadUrl":"https://fake.r2.cloudflarestorage.com/file","filePath":"mock","publicUrl":"/mock"}
+                self.sent.append(payload.get("format","png"));return {"ok":True}
+            def upload(self,url,file):assert file.is_file()
+        fake=Fake();args={"path":b["path"],"pages":1,"authorIds":["authors"],"categoryId":"categories"}
+        with patch.object(m,"SiteAPI",return_value=fake):
+            self.assertEqual(m.publication_run(self.db,args)["id"],rid)
+            self.assertEqual(fake.sent,["png","pdf","docx","epub"])
+            self.assertEqual(self.find()["online"]["status"],"published")
+            with self.assertRaises(m.ManagerError):m.publication_run(self.db,args)
+        self.assertEqual(sum(p=="/api/books" for p,_ in fake.calls),1)
+
+    def test_publish_unknown_create_never_retries(self):
+        m.embed_cover(self.a/(self.a.name+".epub"),self.a/(self.a.name+".jpg"))
+        b=self.find();m.site_config(self.db,{"url":"https://www.example.org"})
+        class Fake:
+            origin="https://www.example.org"
+            calls=0
+            def books(self,language):return []
+            def entities(self,kind,language):return [{"id":kind,"name":"Example"}]
+            def json(self,path,payload):
+                self.calls+=1;raise m.ManagerError("Lost response")
+        api=Fake();args={"path":b["path"],"pages":1,"authorIds":["authors"],"categoryId":"categories"}
+        with patch.object(m,"SiteAPI",return_value=api):
+            for _ in range(2):
+                with self.assertRaises(m.ManagerError):m.publication_run(self.db,args)
+        self.assertEqual(api.calls,1);self.assertEqual(self.find()["online"]["status"],"publish-error")
+
 if __name__=="__main__": unittest.main(verbosity=2)

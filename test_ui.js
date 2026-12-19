@@ -3,7 +3,7 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 let src=fs.readFileSync(fs.existsSync(path.resolve(__dirname,"../Source/index.html"))?path.resolve(__dirname,"../Source/index.html"):path.resolve(__dirname,"index.html"),"utf8").match(/<script>([\s\S]+)<\/script>/)[1];
 const mark='$("choose-root").onclick=chooseRoot;';
 assert(src.includes(mark));
-src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready};return;'+mark);
+src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready,groupFiles};return;'+mark);
 const ctx={window:{},document:{getElementById:()=>({})}};vm.createContext(ctx);vm.runInContext(src,ctx);const c=ctx.logic;
 const types=["pdf","docx","epub","jpg","png","txt"];
 function b(title,author,language,category,p,online,priority){return {title,author,language,category,present:p,online:{status:online},priority,modified:0,files:Object.fromEntries(types.map((k,i)=>[k,i<p?{size:100}:null]))};}
@@ -35,3 +35,8 @@ assert.equal(c.getResults([a,r,n],{...opts,sort:"category"}).length,3);
 assert.equal(c.filePresentation({size:100,issue:"test",severity:"error",canonical:true},["a"],true).cls,"invalid");
 assert.equal(c.filePresentation({size:100,issue:"test",severity:"warning",ignored:true,canonical:true},["a"],true).cls,"good");
 console.log("PASS: UI search, filters, readiness, status, sorting and escaping.");
+
+const grouped=c.groupFiles([{name:"Book - Writer.pdf",source:"a"},{name:"Book - Writer.docx",source:"b"},{name:"Other.epub",source:"c"}],"English","Literature");
+assert.equal(grouped.length,2);assert.equal(grouped[0].title,"Book");assert.equal(grouped[0].author,"Writer");assert.equal(grouped[0].files.length,2);assert.equal(grouped[1].author,"");
+assert.equal(c.groupFiles([{name:"Book.doc",source:"a"},{name:"Book.docx",source:"b"}],"English","Literature").length,2);
+console.log("PASS: batch file grouping and author extraction.");

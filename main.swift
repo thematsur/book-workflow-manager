@@ -1,10 +1,43 @@
 import Cocoa
 import WebKit
+import PDFKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var language: String = "en"
+    var loginWindow: NSWindow?
+    var loginWeb: WKWebView?
+    var loginOrigin: String?
+    var loginStore: WKWebsiteDataStore?
+    func validOrigin(_ raw:String) -> String? {
+        guard let u=URLComponents(string:raw), u.scheme=="https", let host=u.host,
+              !host.isEmpty, u.user==nil, u.password==nil, u.port==nil,
+              (u.path.isEmpty || u.path=="/"), u.query==nil, u.fragment==nil,
+              host.range(of:"^[A-Za-z0-9.-]+$",options:.regularExpression) != nil else { return nil }
+        return "https://"+host.lowercased()
+    }
+    func login(_ id:String,_ origin:String) {
+        guard let url=URL(string:origin+"/admin/books") else { failure(id,t("Укажите HTTPS-адрес сайта без пути."));return }
+        if origin != loginOrigin || loginWeb == nil {
+            loginWindow?.close()
+            let config=WKWebViewConfiguration()
+            // Never attach the local filesystem bridge to remote content.
+            let store=WKWebsiteDataStore.nonPersistent()
+            config.websiteDataStore=store
+            let view=WKWebView(frame:.zero,configuration:config)
+            view.navigationDelegate=self
+            let panel=NSWindow(contentRect:NSRect(x:0,y:0,width:950,height:660),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+            panel.title=t("Вход на сайт")+" — "+origin
+            panel.isReleasedWhenClosed=false
+            panel.contentView=view
+            panel.center()
+            loginWindow=panel;loginWeb=view;loginOrigin=origin;loginStore=store
+            view.load(URLRequest(url:url))
+        } else { loginWeb?.load(URLRequest(url:url)) }
+        loginWindow?.makeKeyAndOrderFront(nil)
+        respond(id,["ok":true])
+    }
     lazy var translations: [String:[String:String]] = {
         guard let url = Bundle.main.url(forResource:"translations",withExtension:"json"),
               let data = try? Data(contentsOf:url),
@@ -82,6 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         command(catalog,"Обновить каталог","refresh","r")
         command(catalog,"Добавить язык или категорию","hierarchy")
         command(catalog,"Синхронизировать","sync")
+        command(catalog,"Действия с книгами","bulk")
+        command(catalog,"История изменений","history")
+        command(catalog,"Статистика файлов","file-stats")
         let settings=submenu(t("Настройки"))
         command(settings,"Выбрать папку библиотеки","choose")
         command(settings,"Интеграции","integrations")
@@ -110,6 +146,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
+        if webView === loginWeb {
+            // A separate ephemeral login view; no local file loads, no cross-origin navigation.
+            let allowed = url?.scheme == "https" && url?.host?.lowercased() == loginOrigin.flatMap { URL(string:$0)?.host?.lowercased() } && url?.port == nil && url?.user == nil && url?.password == nil
+            decisionHandler(allowed ? .allow : .cancel)
+            return
+        }
         let bundled = Bundle.main.url(forResource: "index-"+language, withExtension: "html")
         decisionHandler(url?.isFileURL == true && url?.standardizedFileURL == bundled?.standardizedFileURL ? .allow : .cancel)
     }
@@ -158,6 +200,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 let response = try self.backend(enriched)
                 DispatchQueue.main.async {
                     var result = response
+                    if let pdfPath=result.removeValue(forKey:"pdfPath") as? String {
+                        result["pages"]=PDFDocument(url:URL(fileURLWithPath:pdfPath))?.pageCount ?? 0
+                    }
+                    if let path=result.removeValue(forKey:"trashPath") as? String, (result["ok"] as? Bool)==true {
+                        do {
+                            try FileManager.default.trashItem(at:URL(fileURLWithPath:path),resultingItemURL:nil)
+                        } catch { result=["ok":false,"error":error.localizedDescription] }
+                    }
                     if let path = result["installPath"] as? String, (result["ok"] as? Bool) == true {
                         if NSWorkspace.shared.open(URL(fileURLWithPath:path)) {
                             self.respond(id, result)
@@ -180,9 +230,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let body=message.body as? [String:Any],
+        guard message.webView === web, message.frameInfo.isMainFrame, let body=message.body as? [String:Any],
               let id=body["id"] as? String, let action=body["action"] as? String else { return }
         switch action {
+        case "site_login":
+            guard let raw=body["url"] as? String,let origin=validOrigin(raw) else {failure(id,t("Укажите HTTPS-адрес сайта без пути."));return}
+            login(id,origin)
+        case "site_logout":
+            loginWindow?.close();loginWindow=nil;loginWeb=nil;loginStore=nil;loginOrigin=nil
+            respond(id,["ok":true])
+        case "api_sync","publish_prepare","publish_run":
+            guard let store=loginStore,let origin=loginOrigin,let host=URL(string:origin)?.host else {failure(id,t("Войдите в админ-панель сайта."));return}
+            store.httpCookieStore.getAllCookies { cookies in
+                DispatchQueue.main.async {
+                    // Cookies remain in memory and go only to the configured API process.
+                    let allowed=cookies.filter { c in
+                        let domain=c.domain.lowercased()
+                        return (domain==host || domain=="."+host || (domain.hasPrefix(".") && host.hasSuffix(domain))) && (c.expiresDate == nil || c.expiresDate! > Date())
+                    }
+                    var request=body
+                    request["sessionOrigin"]=origin
+                    request["sessionCookies"]=allowed.map { c in ["name":c.name,"value":c.value,"domain":c.domain,"path":c.path] }
+                    self.dispatchBackend(id,request)
+                }
+            }
         case "set_language":
             guard let next=body["language"] as? String, ["ru","en","az","tr"].contains(next) else { return }
             language=next

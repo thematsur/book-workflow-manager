@@ -4,7 +4,7 @@
 
 A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
 
-**Version 1.3.1** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+**Version 1.3.2** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
 
 ## Install (once)
 
@@ -58,7 +58,7 @@ The backend and JavaScript logic can be tested independently of macOS. Visual an
 
 ## Установка и обновления
 
-Один раз установите программу командой выше или запустите Install.command. После этого для новых версий используйте «Помощь → Проверить обновления» в системной строке меню macOS. Каталог и исходные книги остаются на своих местах. Для подключения к сайту используйте «Настройки → Интеграции»; требуется доступное представление Supabase с полями id, title, author, language и только publishable/anon ключ. Автопубликация не реализована.
+Один раз установите программу командой выше или запустите Install.command. После этого для новых версий используйте «Помощь → Проверить обновления» в системной строке меню macOS. Каталог и исходные книги остаются на своих местах. Для подключения к сайту используйте «Настройки → Интеграции»; требуется доступное представление Supabase с полями id, title, author, language и только publishable/anon ключ. Для совместимого API сайта предусмотрена экспериментальная публикация через отдельное окно входа.
 
 MIT license. See LICENSE.
 
@@ -83,3 +83,20 @@ MIT license. See LICENSE.
 - Installer re-registers the installed bundle with Launch Services and falls back to launching its executable if necessary.
 
 File validation is structural, not a full-render check. Batch operations report collisions and never intentionally overwrite other books. Native compilation and integration testing still require macOS.
+
+## What is new in 1.3.2
+
+- Select several downloaded files at once. Files with matching normalized stems and different formats are grouped; title and author are inferred from the last spaced dash. Review and edit each book before moving files. Unknown categories are allowed locally.
+- Cmd/Shift selection and right-click book actions: rename, change category, convert Word, embed covers, correct names, export selected files, or move book folders to the macOS Trash. Batch progress can stop between books. History and conservative undo for canonical folder renames; not a full filesystem rollback.
+- DOCX conversion uses Microsoft Word or LibreOffice if installed. It validates the new OOXML package before replacing the file, keeping the original as a hidden backup. Review formatting after conversion. Word automation may require macOS permission. Files which are already genuine DOCX are not converted again.
+- File statistics and experimental site API integration. No site is configured by default. The original read-only Supabase connection remains available in Integrations.
+
+### Experimental website API adapter
+
+Use Settings → Integrations, enter the canonical HTTPS site origin (including www if required), and sign in in the separate admin window. The WebView has no local filesystem bridge. Close the login window after signing in and choose Catalog → Synchronize. The session is ephemeral; login is required on a new launch. No passwords or session cookies are written to the catalog. Only same-origin HTTPS admin pages are allowed; cross-origin SSO is not supported.
+
+This adapter is intended for websites with compatible `/api/books`, `/api/authors`, `/api/categories`, `/api/books/{id}/cover/{presign,complete}` and `/api/books/{id}/files/{presign,complete}` routes. It uses the confirmed upload payloads and R2 signed PUT URLs returned by the website, never stored credentials. The author/category and paginated catalog response shapes must be verified on the actual installation. If the returned data is unexpected, the operation stops; the previous catalog remains intact.
+
+Review authors, category and PDF page count before publishing a fully prepared book. The server creates a record before all files are uploaded; publishing is not atomic. If a create or complete response is lost, the local journal blocks an automatic repeated POST. Inspect the admin panel before resolving the record manually. Successful uploads are verified against the website catalog formats and cover. No website database, server configuration, or indexing is changed by installing the application.
+
+Backend and JavaScript tests use local fixtures and simulated API replies only. Native macOS compilation, Word conversion and live website authorization/publishing still require testing on macOS.

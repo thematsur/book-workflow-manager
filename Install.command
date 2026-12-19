@@ -14,7 +14,7 @@ trap 'code=$?; if [[ $code != 0 ]]; then echo "Установка не заве�
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "Этот установщик предназначен для macOS."; exit 1
 fi
-echo "Book Workflow Manager 1.3.1 — установка"
+echo "Book Workflow Manager 1.3.2 — установка"
 if ! /usr/bin/xcode-select -p >/dev/null 2>&1 || ! /usr/bin/xcrun --find swiftc >/dev/null 2>&1; then
   echo "Для одноразовой сборки нужны бесплатные Apple Command Line Tools."
   echo "Установите их в системном окне, затем повторно запустите Install.command."
@@ -54,7 +54,7 @@ echo "Проверка модуля каталога..."
 "$PYTHON" -B "$TEST/test_manager.py"
 "$PYTHON" -B "$TEST/test_updater.py"
 echo "Сборка приложения для $ARCH..."
-/usr/bin/xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macosx$MIN" -framework Cocoa -framework WebKit \
+/usr/bin/xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macosx$MIN" -framework Cocoa -framework WebKit -framework PDFKit \
   "$SRC/main.swift" -o "$APP/Contents/MacOS/BookWorkflowManager"
 /usr/bin/plutil -lint "$APP/Contents/Info.plist"
 /usr/bin/codesign --force --sign - "$APP"
