@@ -29,7 +29,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -81,7 +81,7 @@ def book_name(title, author):
 
 def children(path):
     try:
-        return sorted((p for p in path.iterdir() if not p.name.startswith(".") and not p.is_symlink()), key=lambda x:norm(x.name))
+        return sorted((p for p in path.iterdir() if not p.name.startswith(".") and not temporary_name(p.name) and not p.is_symlink()), key=lambda x:norm(x.name))
     except OSError as e:
         raise ManagerError("Не удалось прочитать папку: " + str(path) + " — " + str(e))
 
@@ -288,6 +288,7 @@ def catalog_state(data_dir):
     db=sqlite3.connect(str(data_dir/"catalog.sqlite3"),timeout=15)
     db.row_factory=sqlite3.Row
     db.executescript("""
+      CREATE TABLE IF NOT EXISTS author_aliases(root TEXT NOT NULL, language TEXT NOT NULL, alias TEXT NOT NULL, canonical TEXT NOT NULL, PRIMARY KEY(root,language,alias));
       CREATE TABLE IF NOT EXISTS operations(id INTEGER PRIMARY KEY, label TEXT, old_path TEXT, new_path TEXT, stamp TEXT, created TEXT, undone INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS publication(site TEXT, book_id TEXT, remote_id TEXT, status TEXT, completed TEXT, fingerprint TEXT, PRIMARY KEY(site,book_id));
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -339,14 +340,15 @@ def online_index(db):
         by_title.setdefault((lang_code(r["language"]),norm(r["title"])),[]).append(r)
     return by_id,by_title
 
-def online_status(b,state,idx,synced):
+def online_status(b,state,idx,synced,aliases=None):
     if not synced: return {"status":"unknown","candidates":[]}
     by_id,by_title=idx
     manual=(state or {}).get("online_id")
     if manual:
         return {"status":"published","id":manual,"candidates":[]} if manual in by_id else {"status":"review","candidates":[]}
     candidates=by_title.get((b["languageCode"],norm(b["title"])),[])
-    exact=[r for r in candidates if norm(r["author"])==norm(b["author"])]
+    names={norm(b["author"])} | set(aliases or ())
+    exact=[r for r in candidates if norm(r["author"]) in names]
     if len(exact)==1 and b["author"]:
         return {"status":"published","id":exact[0]["id"],"candidates":[]}
     if candidates: return {"status":"review","candidates":candidates[:20]}
@@ -378,6 +380,8 @@ def scan(db):
     states={r["id"]:dict(r) for r in db.execute("SELECT * FROM book_state")}
     idx=online_index(db); synced=get_setting(db,"last_sync")
     books=[]; hierarchy=[]; errors=[];cache=ValidationCache(db)
+    alias_rows=author_aliases(db,root); alias_index={}
+    for row in alias_rows:alias_index.setdefault((row["language"],author_name(row["canonical"])),set()).add(norm(row["alias"]))
     publications={r["book_id"]:dict(r) for r in db.execute("SELECT * FROM publication WHERE site=?",(get_setting(db,"admin_url"),))}
     for lang in subdirs(root):
         categories=[]
@@ -389,7 +393,7 @@ def scan(db):
                     b=book_record(root,folder,cache=cache)
                     state=states.get(b["id"],{})
                     b["priority"]=state.get("priority","normal")
-                    b["online"]=online_status(b,state,idx,synced)
+                    b["online"]=online_status(b,state,idx,synced,alias_index.get((b["language"],author_name(b["author"]))))
                     publication=publications.get(b["id"])
                     if publication:
                         b["publication"]=publication["status"]
@@ -406,7 +410,7 @@ def scan(db):
     for b in books:
         key=(b["languageCode"],norm(b["title"]),norm(b["author"]))
         b["duplicate"]=counts[key]>1
-    return {"root":str(root),"books":books,"languages":hierarchy,"synced":synced,"errors":errors,**meta}
+    return {"root":str(root),"books":books,"languages":hierarchy,"synced":synced,"errors":errors,"authorAliases":alias_rows,**meta}
 
 def get_book(db,rel,deep=False):
     root=root_of(db); folder=locate(root,rel)
@@ -476,6 +480,7 @@ def category_folder(root,language,category,create=False):
     return locate(root,lang.name+"/"+cat,depth=2,exists=cat!=UNCATEGORIZED or create)
 
 def rename_plan(folder,title,author,parent=None):
+    if any(temporary_name(p.name) for p in folder.iterdir()):raise ManagerError("Закройте документ Word перед переименованием.")
     name=book_name(title,author); target=(parent or folder.parent)/name
     if path_collision(folder,target): raise ManagerError("Папка с таким названием уже существует.")
     changes=[]
@@ -625,7 +630,7 @@ def archive_selection(root,paths,kinds,all_files=False):
                 dirs[:]=[d for d in dirs if not d.startswith(".") and not (Path(parent)/d).is_symlink()]
                 for name in files:
                     p=Path(parent)/name
-                    if not name.startswith(".") and not p.is_symlink() and p.is_file():items.append(p)
+                    if not name.startswith(".") and not temporary_name(name) and not p.is_symlink() and p.is_file():items.append(p)
         else:
             for k,ps in file_matches(folder).items():
                 if k in kinds:items.extend(ps)
@@ -1025,23 +1030,27 @@ class SiteAPI:
                 with self.opener.open(req,timeout=180) as rep:
                     if not 200<=rep.status<300:raise ValueError()
         except Exception:raise ManagerError("Загрузка файла не удалась.")
-    def books(self,language):
+    def books(self,language,progress=None):
         rows=[];ids=set();total=None
         for page in range(10000):
-            q=urllib.parse.urlencode({"page":page,"limit":100,"withTotal":"true","language":language})
+            q=urllib.parse.urlencode({"page":page,"limit":20,"withTotal":"1","language":language})
             res=self.json("/api/books?"+q)
             batch=res.get("books") if isinstance(res,dict) else None
-            if not isinstance(batch,list):raise ManagerError("Неизвестная структура каталога сайта.")
+            if not isinstance(batch,list) or len(batch)>20 or type(res.get("hasMore")) is not bool:raise ManagerError("Неизвестная структура каталога сайта.")
             t=res.get("total",res.get("totalCount"))
-            if not isinstance(t,int) or t<0:raise ManagerError("Неизвестное количество книг на сайте.")
+            if type(t) is not int or t<0:raise ManagerError("Неизвестное количество книг на сайте.")
             if total is None:total=t
             if total!=t:raise ManagerError("Каталог изменился. Повторите синхронизацию.")
             for b in batch:
                 if not isinstance(b,dict) or not all(isinstance(b.get(k),str) and b[k] for k in ("id","title","language")) or b["id"] in ids or lang_code(b["language"])!=language:
                     raise ManagerError("Неизвестная структура каталога сайта.")
                 ids.add(b["id"]);rows.append(b)
-            if len(rows)==total:return rows
-            if not batch or len(rows)>total:raise ManagerError("Не удалось загрузить полный каталог сайта.")
+            if progress:progress(len(rows),total)
+            more=res["hasMore"]
+            if not more:
+                if len(rows)==total:return rows
+                raise ManagerError("Не удалось загрузить полный каталог сайта.")
+            if not batch or len(rows)>=total:raise ManagerError("Не удалось загрузить полный каталог сайта.")
         raise ManagerError("Не удалось загрузить полный каталог сайта.")
     def entities(self,kind,language):
         res=self.json("/api/"+kind+"?"+urllib.parse.urlencode({"language":language}))
@@ -1053,13 +1062,17 @@ class SiteAPI:
             if lang_code(r.get("language_code",r.get("language",language)))==language:out.append({"id":r["id"],"name":r["name"]})
         return out
 
-def api_sync(db,api):
+def api_sync(db,api,progress=None):
     root=root_of(db)
     codes=sorted({lang_code(p.name) for p in subdirs(root)})
     if not codes or any(x not in LANGS for x in codes):raise ManagerError("Сайт поддерживает четыре языка: az, en, ru, tr.")
     rows=[]; ids=set()
-    for code in codes:
-        for b in api.books(code):
+    for i,code in enumerate(codes):
+        def report(loaded,total):
+            if progress:progress({"language":code,"loaded":loaded,"total":total,"overall":len(rows)+loaded,"languageIndex":i+1,"languageCount":len(codes)})
+        if progress:report(0,0)
+        batch=api.books(code,progress=report) if progress else api.books(code)
+        for b in batch:
             if b["id"] in ids:raise ManagerError("Повторяющийся идентификатор опубликованной книги.")
             ids.add(b["id"]); rows.append((b["id"],b["title"],str(b.get("author") or ""),b["language"]))
     with db:
@@ -1096,7 +1109,7 @@ def publication_prepare(db,a):
     if pending and not any(r["id"]==pending["remote_id"] for r in rows):
         raise ManagerError("Созданная запись не найдена. Проверьте админ-панель.")
     authors=api.entities("authors",code);categories=api.entities("categories",code)
-    return {"authors":authors,"categories":categories,"author":b["author"],"category":b["category"],"title":b["title"],"pdfPath":str(paths["pdf"]),"resume":bool(pending)}
+    return {"authors":authors,"categories":categories,"aliases":[x["alias"] for x in author_aliases(db,root) if x["language"]==b["language"] and x["canonical"]==author_name(b["author"])],"author":b["author"],"category":b["category"],"title":b["title"],"pdfPath":str(paths["pdf"]),"resume":bool(pending)}
 
 def publication_run(db,a):
     root,folder,b=get_book(db,a.get("path"),True)
@@ -1159,6 +1172,99 @@ def publication_run(db,a):
     return {"id":rid}
 
 
+def author_name(s):
+    return unicodedata.normalize("NFC",str(s or "")).strip()
+
+def temporary_name(name):
+    # Office owner/lock files are invisible in Finder but are not library content.
+    return name.startswith("~$") or name.lower().startswith(".~lock.")
+
+def author_aliases(db,root):
+    return [dict(r) for r in db.execute("SELECT language,alias,canonical FROM author_aliases WHERE root=? ORDER BY language,alias",(str(root),))]
+
+def author_merge_plan(db,a):
+    root=root_of(db)
+    language=clean_name(a.get("language"),"язык")
+    langdir=locate(root,language,depth=1)
+    chosen=a.get("authors")
+    if not isinstance(chosen,list) or not 1<=len(chosen)<=1000 or any(not isinstance(x,str) or not x.strip() for x in chosen):
+        raise ManagerError("Выберите авторов для объединения.")
+    chosen={author_name(x) for x in chosen}
+    canonical=author_name(clean_name(a.get("canonical"),"автор"))
+    if re.search(r"\s+[-–—]\s+",canonical):
+        raise ManagerError("Имя автора не должно содержать разделитель « - ».")
+    plans=[];conflicts=[];found=set();targets={}
+    for cat in subdirs(langdir):
+        for folder in subdirs(cat):
+            if folder.name.lower().endswith("_kc"):continue
+            title,author=split_name(folder.name);original=author_name(author)
+            if original not in chosen:continue
+            found.add(original)
+            if original==canonical:continue
+            try:
+                if any(temporary_name(p.name) for p in folder.iterdir()):
+                    raise ManagerError("Закройте документ Word перед переименованием.")
+                name=book_name(title,canonical);target=folder.parent/name
+                if path_collision(folder,target):raise ManagerError("Папка с таким названием уже существует.")
+                # Conservative case-insensitive check, even on case-sensitive volumes.
+                key=(str(target.parent),author_name(target.name).casefold())
+                if key in targets:raise ManagerError("Несколько книг получат одинаковое название.")
+                if any(p!=folder and author_name(p.name).casefold()==key[1] for p in folder.parent.iterdir()):
+                    raise ManagerError("Папка с таким названием уже существует.")
+                changes=[];dests=set()
+                for kind,ps in file_matches(folder).items():
+                    for src in ps:
+                        dest=folder/(name+src.suffix)
+                        dkey=author_name(dest.name).casefold()
+                        if dkey in dests or path_collision(src,dest) or any(p!=src and author_name(p.name).casefold()==dkey for p in folder.iterdir()):
+                            raise ManagerError("Несколько файлов получат одинаковое название.")
+                        dests.add(dkey)
+                        if src.name!=dest.name:changes.append((src,dest))
+                targets[key]=folder
+                plans.append((folder,target,changes,folder_signature(folder)))
+            except (ManagerError,OSError) as e:
+                conflicts.append({"path":str(folder.relative_to(root)),"message":str(e)})
+    if chosen-found:raise ManagerError("Список авторов изменился. Обновите каталог.")
+    if not plans and not conflicts:raise ManagerError("Нет изменений.")
+    # Include all source revisions and the exact preview. Any concurrent change requires a new preview.
+    entries=[{"old":str(f.relative_to(root)),"new":str(t.relative_to(root)),"files":[[src.name,dst.name] for src,dst in changes],"stamp":stamp} for f,t,changes,stamp in plans]
+    digest=hashlib.sha256(json.dumps([str(root),language,sorted(chosen),canonical,entries,conflicts],ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+    return root,language,chosen,canonical,plans,{"entries":entries,"conflicts":conflicts,"count":len(plans),"token":digest}
+
+def author_merge(db,a,apply=False):
+    root,language,chosen,canonical,plans,preview=author_merge_plan(db,a)
+    if not apply:return preview
+    if preview["conflicts"]:raise ManagerError("Сначала устраните конфликты названий.")
+    if a.get("token")!=preview["token"]:raise ManagerError("Список авторов изменился. Обновите каталог.")
+    moved=[]; result=[]
+    try:
+        for folder,target,changes,stamp in plans:
+            if folder_signature(folder)!=stamp:raise ManagerError("Папка изменилась. Безопасная отмена невозможна.")
+            for src,dst in changes:
+                move_safe(src,dst);moved.append((src,dst))
+            if folder!=target:move_safe(folder,target);moved.append((folder,target))
+            result.append({"old":str(folder.relative_to(root)),"new":str(target.relative_to(root))})
+        with db:
+            # Preserve earlier aliases when their canonical author is merged again.
+            for old in chosen-{canonical}:
+                db.execute("UPDATE author_aliases SET canonical=? WHERE root=? AND language=? AND canonical=?",(canonical,str(root),language,old))
+                db.execute("INSERT INTO author_aliases(root,language,alias,canonical) VALUES(?,?,?,?) ON CONFLICT(root,language,alias) DO UPDATE SET canonical=excluded.canonical",(str(root),language,old,canonical))
+            db.execute("DELETE FROM author_aliases WHERE root=? AND language=? AND alias=?",(str(root),language,canonical))
+            for row in result:
+                db.execute("INSERT INTO operations(label,old_path,new_path,stamp,created) VALUES(?,?,?,?,?)",("authors",row["old"],row["new"],"",now()))
+    except Exception as e:
+        rollback=[]
+        for src,dst in reversed(moved):
+            try:move_safe(dst,src)
+            except Exception as er:rollback.append(str(er))
+        raise ManagerError("Переименование не завершено: "+str(e)+(" — Внимание: "+", ".join(rollback) if rollback else ""))
+    return {"count":len(result),"changes":result}
+
+def sync_progress(payload):
+    # Only JSON progress metadata, never session headers, file contents or URLs.
+    print(json.dumps({"progressEvent":payload},ensure_ascii=False),flush=True)
+
+
 def dispatch(db,a):
     load_formats(db)
     action=a.get("action")
@@ -1176,10 +1282,11 @@ def dispatch(db,a):
 
     if action=="set_root": return {"root":set_root(db,a["source"])}
     if action=="scan": return scan(db)
+    if action in ("author_merge_plan","author_merge"):return author_merge(db,a,action=="author_merge")
     if action=="settings": return {"adminUrl":get_setting(db,"admin_url"),"name":get_setting(db,"site_name"),"url":get_setting(db,"sync_url"),"view":get_setting(db,"sync_view","published_books"),"hasKey":bool(get_setting(db,"sync_key")),"synced":get_setting(db,"last_sync")}
     if action=="sync_config": sync_config(db,a);return {}
     if action=="admin_config":return site_config(db,a)
-    if action=="api_sync":return api_sync(db,SiteAPI(db,a))
+    if action=="api_sync":return api_sync(db,SiteAPI(db,a),sync_progress if a.get("emitProgress") else None)
     if action=="publish_prepare":return publication_prepare(db,a)
     if action=="publish_run":return publication_run(db,a)
     if action=="history":return {"rows":[dict(r) for r in db.execute("SELECT * FROM operations ORDER BY id DESC LIMIT 100")]}
@@ -1210,7 +1317,7 @@ def dispatch(db,a):
         return {"rows":[r for r in rows if not q or q in norm(r["title"]+" "+r["author"]+" "+r["language"])][:50]}
     if action=="export_backup":
         rows=[dict(r) for r in db.execute("SELECT id,priority,online_id FROM book_state")]
-        return {"text":json.dumps({"version":1,"root":get_setting(db,"root"),"states":rows},ensure_ascii=False,indent=2)}
+        return {"text":json.dumps({"version":1,"root":get_setting(db,"root"),"states":rows,"authorAliases":author_aliases(db,root_of(db)) if get_setting(db,"root") else []},ensure_ascii=False,indent=2)}
     if action=="import_backup":
         p=Path(a["source"])
         if p.stat().st_size>15*1024*1024: raise ManagerError("Слишком большой файл резервной копии.")
@@ -1229,6 +1336,15 @@ def dispatch(db,a):
             records.append((row["id"],row["priority"],link))
         with db:
             db.executemany("INSERT INTO book_state(id,priority,online_id) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET priority=excluded.priority,online_id=excluded.online_id",records)
+        # Alias metadata is optional for backward compatibility.
+        aliases=obj.get("authorAliases",[])
+        if obj.get("root")==get_setting(db,"root") and isinstance(aliases,list):
+            valid_languages={p.name for p in subdirs(root_of(db))}
+            with db:
+                for row in aliases[:10000]:
+                    if not isinstance(row,dict) or row.get("language") not in valid_languages or not all(isinstance(row.get(k),str) and row[k].strip() and len(row[k])<=200 for k in ("alias","canonical")):continue
+                    if row["alias"]!=row["canonical"]:
+                        db.execute("INSERT OR IGNORE INTO author_aliases VALUES(?,?,?,?)",(str(root_of(db)),row["language"],author_name(row["alias"]),author_name(row["canonical"])))
         return {"count":len(records)}
     root,folder,b=get_book(db,a.get("path"),action=="detail")
     if action=="detail":

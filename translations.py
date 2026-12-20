@@ -454,6 +454,38 @@ PNG, PDF, DOCX и EPUB будут отправлены на сайт. Запис
 Файл изменился при публикации.|File changed during publishing.|Dərc zamanı fayl dəyişdi.|Yayın sırasında dosya değişti.
 Неизвестная структура ответа загрузки.|Unrecognized upload response structure.|Yükləmə cavabının strukturu tanınmadı.|Yükleme yanıt yapısı tanınmadı.
 Загрузка завершена, но сайт не подтвердил все форматы. Проверьте админ-панель.|Upload finished but website did not confirm all formats. Check the admin panel.|Yükləmə bitdi, lakin sayt bütün formatları təsdiqləmədi. Admin panelini yoxlayın.|Yükleme bitti fakat site tüm biçimleri doğrulamadı. Yönetim panelini kontrol edin.
+Загружено книг:|Books loaded:|Yüklənmiş kitablar:|Yüklenen kitaplar:
+Синхронизация|Synchronization|Sinxronizasiya|Eşitleme
+Загрузка каталога сайта…|Loading website catalog…|Sayt kataloqu yüklənir…|Site kataloğu yükleniyor…
+Предыдущий каталог сохранится, если загрузка прервётся.|The previous catalog is retained if loading fails.|Yükləmə dayansa, əvvəlki kataloq saxlanacaq.|Yükleme kesilirse önceki katalog korunur.
+Выбрать существующего автора|Choose existing author|Mövcud müəllifi seçin|Mevcut yazarı seçin
+Похожие и существующие авторы|Similar and existing authors|Oxşar və mövcud müəlliflər|Benzer ve mevcut yazarlar
+Нет книг в каталоге|No books in the catalog|Kataloqda kitab yoxdur|Katalogda kitap yok
+По количеству книг|By number of books|Kitab sayına görə|Kitap sayısına göre
+По имени|By name|Ada görə|Ada göre
+Только возможные совпадения|Possible matches only|Yalnız mümkün uyğunluqlar|Yalnız olası eşleşmeler
+Отметьте варианты имени одного автора, затем нажмите «Объединить».|Select name variants for the same author and click Merge.|Eyni müəllifin ad variantlarını seçin və Birləşdir düyməsini basın.|Aynı yazarın ad seçeneklerini işaretleyip Birleştir düğmesine basın.
+Объединить|Merge|Birləşdir|Birleştir
+Показать книги|Show books|Kitabları göstər|Kitapları göster
+Похожие имена|Similar names|Oxşar adlar|Benzer adlar
+Выберите правильное имя|Choose the correct name|Düzgün adı seçin|Doğru adı seçin
+Основное имя|Canonical name|Əsas ad|Ana ad
+Другое имя…|Other name…|Başqa ad…|Başka ad…
+Будут переименованы папки и файлы выбранных авторов. Сайт, OPF и KC не меняются.|Folders and files of the selected authors will be renamed. Website, OPF and KC remain unchanged.|Seçilmiş müəlliflərin qovluq və fayl adları dəyişəcək. Sayt, OPF və KC dəyişməyəcək.|Seçilen yazarların klasör ve dosyaları yeniden adlandırılacak. Site, OPF ve KC değişmez.
+Укажите имя автора|Enter author name|Müəllifin adını daxil edin|Yazar adını girin
+Проверка переименования|Rename preview|Ad dəyişikliklərinə baxış|Yeniden adlandırma önizlemesi
+Сначала устраните конфликты названий.|Resolve name conflicts first.|Əvvəlcə ad ziddiyyətlərini aradan qaldırın.|Önce ad çakışmalarını giderin.
+Переименование книг…|Renaming books…|Kitab adları dəyişdirilir…|Kitaplar yeniden adlandırılıyor…
+Исправлено книг:|Books corrected:|Düzəldilmiş kitablar:|Düzeltilen kitaplar:
+Если автора нет, добавьте его в админ-панели сайта.|If the author is missing, add them in the website admin panel.|Müəllif yoxdursa, saytın admin panelində əlavə edin.|Yazar yoksa site yönetim panelinde ekleyin.
+Объединение авторов|Merge authors|Müəlliflərin birləşdirilməsi|Yazarları birleştir
+Выберите авторов для объединения.|Select authors to merge.|Birləşdiriləcək müəllifləri seçin.|Birleştirilecek yazarları seçin.
+Имя автора не должно содержать разделитель « - ».|Author name must not contain the separator « - ».|Müəllif adında « - » ayırıcısı olmamalıdır.|Yazar adı « - » ayırıcısını içermemelidir.
+Закройте документ Word перед переименованием.|Close the Word document before renaming.|Adı dəyişməzdən əvvəl Word sənədini bağlayın.|Yeniden adlandırmadan önce Word belgesini kapatın.
+Несколько книг получат одинаковое название.|Multiple books would have the same name.|Bir neçə kitab eyni adı alacaq.|Birden çok kitap aynı adı alacak.
+Несколько файлов получат одинаковое название.|Multiple files would have the same name.|Bir neçə fayl eyni adı alacaq.|Birden çok dosya aynı adı alacak.
+Список авторов изменился. Обновите каталог.|The author list changed. Refresh the catalog.|Müəllif siyahısı dəyişdi. Kataloqu yeniləyin.|Yazar listesi değişti. Kataloğu yenileyin.
+Переименование не завершено:|Rename did not finish:|Ad dəyişdirilməsi tamamlanmadı:|Yeniden adlandırma tamamlanmadı:
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

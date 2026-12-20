@@ -343,8 +343,8 @@ class TestManager(unittest.TestCase):
         self.assertEqual(m.cookie_header(cookies,"https://www.example.org","/api/books"),"session=placeholder")
         api=m.SiteAPI(self.db,{"sessionOrigin":"https://www.example.org","sessionCookies":cookies})
         b={"id":"1","title":"Book","language":"en"}
-        with patch.object(api,"json",side_effect=[{"books":[b],"total":2},{"books":[dict(b,id="2")],"total":2}]):self.assertEqual(len(api.books("en")),2)
-        with patch.object(api,"json",side_effect=[{"books":[b],"total":2},{"books":[b],"total":2}]):
+        with patch.object(api,"json",side_effect=[{"books":[b],"total":2,"hasMore":True},{"books":[dict(b,id="2")],"total":2,"hasMore":False}]):self.assertEqual(len(api.books("en")),2)
+        with patch.object(api,"json",side_effect=[{"books":[b],"total":2,"hasMore":True},{"books":[b],"total":2,"hasMore":False}]):
             with self.assertRaises(m.ManagerError):api.books("en")
         with self.assertRaises(m.ManagerError):api.upload("https://example.org/anything",self.a/"not-a-file")
 
@@ -388,5 +388,89 @@ class TestManager(unittest.TestCase):
             for _ in range(2):
                 with self.assertRaises(m.ManagerError):m.publication_run(self.db,args)
         self.assertEqual(api.calls,1);self.assertEqual(self.find()["online"]["status"],"publish-error")
+
+    def test_word_temporary_files_ignored(self):
+        lock=self.a/("~$"+self.a.name+".docx");lock.write_bytes(b"word lock")
+        b=self.find()
+        self.assertEqual(len(b["alternatives"]["docx"]),1)
+        self.assertFalse(any(d["code"]=="multiple" for d in b["diagnostics"]))
+        items=m.archive_selection(self.root,[b["path"]],list(m.FORMATS),True)
+        self.assertNotIn(lock,items)
+        with self.assertRaises(m.ManagerError):m.rename_plan(self.a,b["title"],"Other")
+        self.assertTrue(lock.exists())
+        lock.unlink();other=self.a/"Other.docx";other.write_bytes(b"test")
+        self.assertEqual(len(self.find()["alternatives"]["docx"]),2)
+
+    def test_author_merge_all_files_and_alias(self):
+        folder=self.a.parent/"Another - Nümunə Müəlliff"
+        populate(folder)
+        args={"language":"Azərbaycan","authors":["Nümunə Müəllif","Nümunə Müəlliff"],"canonical":"Nümunə Müəllif"}
+        plan=m.author_merge(self.db,args)
+        self.assertEqual(plan["count"],1);self.assertFalse(plan["conflicts"])
+        self.assertEqual(len(plan["entries"][0]["files"]),6)
+        self.assertTrue(folder.exists())
+        result=m.author_merge(self.db,dict(args,token=plan["token"]),True)
+        self.assertEqual(result["count"],1);target=folder.parent/"Another - Nümunə Müəllif"
+        self.assertFalse(folder.exists());self.assertTrue(target.is_dir())
+        self.assertTrue(all((target/(target.name+"."+x)).exists() for x in ("pdf","docx","epub","jpg","png","txt")))
+        self.assertTrue((target/(folder.name+".opf")).exists())
+        self.assertTrue((target/(folder.name+"_KC")).is_dir())
+        self.assertEqual(m.scan(self.db)["authorAliases"],[{"language":"Azərbaycan","alias":"Nümunə Müəlliff","canonical":"Nümunə Müəllif"}])
+        with self.db:
+            self.db.execute("INSERT INTO online_books VALUES(?,?,?,?)",("alias-id","Another","Nümunə Müəlliff","az"))
+            m.put_setting(self.db,"last_sync",m.now())
+        self.assertEqual(self.find(target)["online"]["status"],"published")
+
+    def test_author_merge_collision_and_revalidation(self):
+        f=self.a.parent/"Ailə nümunəsi - Nümunə Müəlliff";populate(f)
+        args={"language":"Azərbaycan","authors":["Nümunə Müəllif","Nümunə Müəlliff"],"canonical":"Nümunə Müəllif"}
+        p=m.author_merge(self.db,args)
+        self.assertTrue(p["conflicts"])
+        with self.assertRaises(m.ManagerError):m.author_merge(self.db,dict(args,token=p["token"]),True)
+        self.assertTrue(self.a.exists());self.assertTrue(f.exists())
+        args["canonical"]="New Author";p=m.author_merge(self.db,args)
+        # Both books would collide under a third canonical spelling.
+        self.assertTrue(p["conflicts"])
+        args["authors"]=["Nümunə Müəlliff"];p=m.author_merge(self.db,args)
+        (f/(f.name+".txt")).write_text("updated",encoding="utf-8")
+        with self.assertRaises(m.ManagerError):m.author_merge(self.db,dict(args,token=p["token"]),True)
+        self.assertTrue(f.exists());self.assertEqual(m.scan(self.db)["authorAliases"],[])
+
+    def test_author_merge_cross_language_and_rollback(self):
+        a=self.a.parent/"Second - Variant";populate(a)
+        b=self.a.parent/"Third - Variant";populate(b)
+        foreign=self.root/"English"/"Literature"/"Foreign - Variant";populate(foreign)
+        args={"language":"Azərbaycan","authors":["Variant"],"canonical":"Correct"}
+        p=m.author_merge(self.db,args);self.assertEqual(p["count"],2)
+        actual=m.move_safe;calls=0
+        def fail_once(src,dst):
+            nonlocal calls
+            calls+=1
+            if calls==9:raise OSError("simulated")
+            return actual(src,dst)
+        with patch.object(m,"move_safe",side_effect=fail_once):
+            with self.assertRaises(m.ManagerError):m.author_merge(self.db,dict(args,token=p["token"]),True)
+        self.assertTrue(a.exists());self.assertTrue(b.exists())
+        self.assertTrue((a/(a.name+".docx")).exists())
+        self.assertTrue(foreign.exists());self.assertEqual(m.scan(self.db)["authorAliases"],[])
+
+    def test_exact_site_pagination_and_progress(self):
+        m.site_config(self.db,{"url":"https://www.example.org"})
+        api=m.SiteAPI(self.db,{"sessionOrigin":"https://www.example.org","sessionCookies":[{"name":"x","value":"test","domain":"www.example.org","path":"/"}]})
+        rows=[{"id":str(i),"title":"Book "+str(i),"language":"tr"} for i in range(55)]
+        calls=[];progress=[]
+        def reply(path):
+            q=m.urllib.parse.parse_qs(m.urllib.parse.urlparse(path).query)
+            calls.append(q);page=int(q["page"][0])
+            return {"books":rows[page*20:(page+1)*20],"total":55,"hasMore":(page+1)*20<55}
+        with patch.object(api,"json",side_effect=reply):
+            self.assertEqual(api.books("tr",progress=lambda n,t:progress.append((n,t))),rows)
+        self.assertEqual([x["page"][0] for x in calls],["0","1","2"])
+        self.assertTrue(all(x["limit"]==["20"] and x["withTotal"]==["1"] for x in calls))
+        self.assertEqual(progress,[(20,55),(40,55),(55,55)])
+        with patch.object(api,"json",return_value={"books":[],"total":0,"hasMore":False}):
+            self.assertEqual(api.books("tr"),[])
+        with patch.object(api,"json",return_value={"books":rows[:20],"total":55,"hasMore":False}):
+            with self.assertRaises(m.ManagerError):api.books("tr")
 
 if __name__=="__main__": unittest.main(verbosity=2)

@@ -4,7 +4,7 @@
 
 A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
 
-**Version 1.3.2** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+**Version 1.3.3** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
 
 ## Install (once)
 
@@ -100,3 +100,12 @@ This adapter is intended for websites with compatible `/api/books`, `/api/author
 Review authors, category and PDF page count before publishing a fully prepared book. The server creates a record before all files are uploaded; publishing is not atomic. If a create or complete response is lost, the local journal blocks an automatic repeated POST. Inspect the admin panel before resolving the record manually. Successful uploads are verified against the website catalog formats and cover. No website database, server configuration, or indexing is changed by installing the application.
 
 Backend and JavaScript tests use local fixtures and simulated API replies only. Native macOS compilation, Word conversion and live website authorization/publishing still require testing on macOS.
+
+
+## What is new in 1.3.3
+
+- Website catalog requests use numbered pages of 20 books, with explicit totals and hasMore checks. Synchronization shows progress and preserves the previous cache if any page fails.
+- Office owner/lock files are excluded from library scans and exports. Close open Word documents before renaming their folders.
+- Catalog → Authors: browse authors by language and book count, search similar spellings, select variants and choose the canonical name. Review the complete folder/file rename preview before applying. Conflicts block the batch, and failed moves are rolled back where possible. Author merges do not have a separate undo command; review the preview carefully.
+- Remembered author aliases and similar spelling suggestions assist import, editing and publication. Names are never automatically merged, and website authors are never modified by this local operation.
+- OPF and KC contents remain untouched. All renames apply only to local folders and recognized book files.

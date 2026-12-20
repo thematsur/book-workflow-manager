@@ -118,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         command(catalog,"Действия с книгами","bulk")
         command(catalog,"История изменений","history")
         command(catalog,"Статистика файлов","file-stats")
+        command(catalog,"Авторы","authors")
         let settings=submenu(t("Настройки"))
         command(settings,"Выбрать папку библиотеки","choose")
         command(settings,"Интеграции","integrations")
@@ -162,7 +163,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func failure(_ id: String, _ message: String) { respond(id, ["ok": false, "error": message]) }
 
-    func backend(_ body: [String: Any]) throws -> [String: Any] {
+    func respondProgress(_ id:String,_ payload:[String:Any]) {
+        guard let bytes=try? JSONSerialization.data(withJSONObject:[id,payload],options:[]),
+              let json=String(data:bytes,encoding:.utf8) else { return }
+        web.evaluateJavaScript("window.nativeProgress && window.nativeProgress.apply(null, \(json))",completionHandler:nil)
+    }
+    func backend(_ body: [String: Any], progress: @escaping ([String:Any])->Void) throws -> [String: Any] {
         guard let script = Bundle.main.url(forResource: "manager", withExtension: "py"),
               let pythonFile = Bundle.main.url(forResource: "python-path", withExtension: "txt") else {
             throw NSError(domain: "BookWorkflow", code: 10, userInfo: [NSLocalizedDescriptionKey:t("Не найден модуль обработки файлов.")])
@@ -185,7 +191,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         try process.run()
         input.fileHandleForWriting.write(data)
         input.fileHandleForWriting.closeFile()
-        let result = output.fileHandleForReading.readDataToEndOfFile()
+        var result=Data()
+        if body["action"] as? String == "api_sync" {
+            var buffer=Data()
+            while true {
+                let chunk=output.fileHandleForReading.availableData
+                if chunk.isEmpty { break }
+                buffer.append(chunk)
+                while let end=buffer.firstIndex(of:10) {
+                    let line=Data(buffer[..<end])
+                    buffer.removeSubrange(...end)
+                    if let object=(try? JSONSerialization.jsonObject(with:line,options:[])) as? [String:Any],
+                       let event=object["progressEvent"] as? [String:Any] {
+                        progress(event)
+                    } else if !line.isEmpty { result=line }
+                }
+            }
+            if !buffer.isEmpty { result=buffer }
+        } else {
+            result=output.fileHandleForReading.readDataToEndOfFile()
+        }
         process.waitUntilExit()
         guard let response = try JSONSerialization.jsonObject(with: result, options: []) as? [String:Any] else {
             throw NSError(domain:"BookWorkflow",code:12,userInfo:[NSLocalizedDescriptionKey:t("Модуль обработки вернул неверный ответ.")])
@@ -197,7 +222,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             do {
                 var enriched = body
                 enriched["uiLanguage"] = self.language
-                let response = try self.backend(enriched)
+                if body["action"] as? String == "api_sync" { enriched["emitProgress"]=true }
+                let response = try self.backend(enriched) { event in
+                    DispatchQueue.main.async { self.respondProgress(id,event) }
+                }
                 DispatchQueue.main.async {
                     var result = response
                     if let pdfPath=result.removeValue(forKey:"pdfPath") as? String {
