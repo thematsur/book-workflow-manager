@@ -538,6 +538,44 @@ Microsoft Word (или LibreOffice, если Word не установлен). И
 Снять отметку о публикации?|Remove publication mark?|Dərc qeydi silinsin?|Yayın işareti kaldırılsın mı?
 Изменится только отметка в программе. Сайт не будет изменён.|Only the local mark changes. The website will not be changed.|Yalnız proqramdakı qeyd dəyişəcək. Sayt dəyişdirilməyəcək.|Yalnızca programdaki işaret değişir. Site değiştirilmeyecek.
 Книга ещё не готова.|The book is not ready yet.|Kitab hələ hazır deyil.|Kitap henüz hazır değil.
+Шаблон мокапа|Mockup template|Mokap şablonu|Maket şablonu
+Выберите PSD-шаблон мокапа|Choose a PSD mockup template|PSD mokap şablonunu seçin|PSD maket şablonunu seçin
+Создать мокап|Create mockup|Mokap yarat|Maket oluştur
+Создание мокапа…|Creating mockup…|Mokap yaradılır…|Maket oluşturuluyor…
+Создание мокапа|Creating mockup|Mokap yaradılır|Maket oluşturuluyor
+Мокап создан|Mockup created|Mokap yaradıldı|Maket oluşturuldu
+Создать недостающие мокапы|Create missing mockups|Çatışmayan mokapları yarat|Eksik maketleri oluştur
+Создать мокапы|Create mockups|Mokapları yarat|Maketleri oluştur
+Сначала выберите шаблон мокапа.|Choose a mockup template first.|Əvvəlcə mokap şablonunu seçin.|Önce maket şablonunu seçin.
+Шаблон мокапа сохранён|Mockup template saved|Mokap şablonu saxlanıldı|Maket şablonu kaydedildi
+Выберите один раз совместимый PSD с отдельными слоями фона, тени, обложки и бликов.|Select a compatible PSD with separate background, shadow, cover and highlight layers once.|Fon, kölgə, üz qabığı və işıq qatları ayrı olan uyğun PSD faylını bir dəfə seçin.|Arka plan, gölge, kapak ve parlama katmanları ayrı olan uyumlu PSD dosyasını bir kez seçin.
+Обложка будет растянута до границ шаблона.|The cover will stretch to fit the template.|Üz qabığı şablonun sərhədlərinə qədər uzadılacaq.|Kapak şablonun sınırlarına kadar uzatılacak.
+Выбрать шаблон|Choose template|Şablon seç|Şablon seç
+Заменить шаблон|Replace template|Şablonu dəyiş|Şablonu değiştir
+Шаблон не выбран|No template selected|Şablon seçilməyib|Şablon seçilmedi
+Исходные JPG и существующие PNG не изменяются.|Original JPG and existing PNG files are not changed.|Orijinal JPG və mövcud PNG faylları dəyişdirilmir.|Orijinal JPG ve mevcut PNG dosyaları değiştirilmez.
+Шаблон PSD не поддерживается. Нужны слои Background, Shadows, Cover и Highlights.|Unsupported PSD template. Background, Shadows, Cover and Highlights layers are required.|PSD şablonu dəstəklənmir. Background, Shadows, Cover və Highlights qatları lazımdır.|PSD şablonu desteklenmiyor. Background, Shadows, Cover ve Highlights katmanları gerekli.
+Не удалось создать мокап. Исходная обложка сохранена.|Could not create mockup. The original cover is preserved.|Mokap yaradıla bilmədi. Orijinal üz qabığı saxlanılıb.|Maket oluşturulamadı. Orijinal kapak korundu.
+Мокап уже существует или обложку нужно проверить.|Mockup already exists or the cover needs review.|Mokap artıq mövcuddur və ya üz qabığı yoxlanılmalıdır.|Maket zaten var veya kapak kontrol edilmeli.
+Не удалось проверить созданный PNG.|Could not validate the created PNG.|Yaradılan PNG yoxlanıla bilmədi.|Oluşturulan PNG doğrulanamadı.
+Изменить мокап|Edit mockup|Mokapı dəyiş|Maketi düzenle
+Некорректные параметры мокапа.|Invalid mockup settings.|Mokap parametrləri yanlışdır.|Maket ayarları geçersiz.
+Ширина|Width|En|Genişlik
+Высота|Height|Hündürlük|Yükseklik
+Сдвиг по горизонтали|Horizontal offset|Üfüqi sürüşdürmə|Yatay kaydırma
+Сдвиг по вертикали|Vertical offset|Şaquli sürüşdürmə|Dikey kaydırma
+Предпросмотр мокапа|Mockup preview|Mokap önizləməsi|Maket önizlemesi
+Перетаскивайте обложку мышью для изменения положения.|Drag the cover to change its position.|Mövqeyi dəyişmək üçün üz qabığını siçanla sürüşdürün.|Konumu değiştirmek için kapağı fareyle sürükleyin.
+Размещение|Placement|Yerləşdirmə|Yerleşim
+Растянуть до границ|Stretch to edges|Sərhədlərə qədər uzat|Kenarlara kadar esnet
+Вписать целиком|Fit entire cover|Üz qabığını tam yerləşdir|Kapağın tamamını sığdır
+Восстановить автоматический размер|Reset to automatic size|Avtomatik ölçünü bərpa et|Otomatik boyutu geri yükle
+Уменьшите обложку, если текст находится слишком близко к краю. При уменьшении могут появиться белые поля.|Reduce the cover size if text is too close to an edge. White margins may appear.|Mətn kənara çox yaxındırsa, üz qabığını kiçildin. Ağ boşluqlar yarana bilər.|Metin kenara çok yakınsa kapağı küçültün. Beyaz boşluklar oluşabilir.
+Предыдущий PNG сохранится в скрытой резервной копии. JPG не изменится.|The previous PNG will be kept as a hidden backup. The JPG will not change.|Əvvəlki PNG gizli ehtiyat nüsxədə saxlanılacaq. JPG dəyişməyəcək.|Önceki PNG gizli yedek olarak korunacak. JPG değişmeyecek.
+Повторить предпросмотр|Retry preview|Önizləməni təkrarla|Önizlemeyi yeniden dene
+Сохранить мокап|Save mockup|Mokapı saxla|Maketi kaydet
+Обновление предпросмотра…|Updating preview…|Önizləmə yenilənir…|Önizleme güncelleniyor…
+Мокап изменён|Mockup updated|Mokap dəyişdirildi|Maket güncellendi
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

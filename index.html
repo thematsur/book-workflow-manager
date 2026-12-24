@@ -19,6 +19,9 @@ html:not(.connected) .website-only,html:not(.connected) [data-filter="published"
 
 .main-top{padding:10px 13px 6px}.heading{margin-bottom:7px}.heading h1{font-size:20px}.stats{gap:5px}.stat{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:5px 8px;border-radius:7px}.stat small{margin:0;font-size:10px}.stat b{font-size:15px;letter-spacing:0}.toolbar{margin:7px 0 0;gap:4px}.toolbar input,.toolbar select{height:29px}.toolbar input{min-width:120px}.toolbar select{max-width:155px}.switch button{padding:5px 7px}.statusline{padding:0 13px 5px}.ready-date{display:block;margin-top:4px;color:var(--muted);font-size:10px;white-space:nowrap}.titlecell .pill{margin-top:4px}.bookmeta .pill{margin:3px 3px 0 0}.epub-status button{white-space:normal}
 .context-shade{position:fixed;inset:0;z-index:1000}.context-menu{position:fixed;min-width:240px;max-width:320px;max-height:calc(100vh - 12px);overflow:auto;padding:5px;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow)}.context-menu button{display:block;width:100%;background:transparent;border:0;text-align:left;border-radius:5px;padding:7px 10px;font-size:12px;white-space:normal}.context-menu button:hover,.context-menu button:focus-visible{background:var(--soft);outline:none}.context-caption{color:var(--muted);font-size:10px;padding:6px 10px;border-bottom:1px solid var(--line);margin-bottom:3px}.nav .name{white-space:normal!important;overflow-wrap:anywhere}
+/* Manual mockup editor: the preview is rendered by the same native engine as the PNG. */
+.mockup-modal{width:850px}.mockup-editor{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(210px,1fr);gap:18px;align-items:start}.mockup-stage{position:relative;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:grab;touch-action:none;user-select:none}.mockup-stage:active{cursor:grabbing}.mockup-stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;display:block}.mockup-status{min-height:18px;margin-top:6px;font-size:11px;color:var(--muted)}.mockup-controls{display:grid;gap:12px}.mockup-controls label{display:block;font-size:12px}.mockup-controls .adjust-label{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px}.mockup-controls input[type=range]{width:100%;height:20px;padding:0;margin:0;accent-color:var(--accent)}.mockup-controls .hint{font-size:11px;margin:0;line-height:1.4}.mockup-controls select{font-size:12px}.mockup-controls button{width:100%}.mockup-stage img:not([src]){display:none}
+@media(max-width:660px){.mockup-editor{grid-template-columns:1fr}.mockup-stage{max-width:380px;margin:auto}}
 </style>
 </head>
 <body>
@@ -27,7 +30,7 @@ html:not(.connected) .website-only,html:not(.connected) [data-filter="published"
  <div class="brand"><div class="logo" aria-hidden="true"><svg viewBox="0 0 120 120"><rect x="5" y="5" width="110" height="110" rx="25" fill="#28634e"/><rect x="32" y="25" width="49" height="70" rx="5" fill="#e8f0eb"/><path d="M42 25V95" stroke="#abc8b9" stroke-width="3"/><path d="M51 43H71M51 52H71M51 61H64" stroke="#28634e" stroke-width="3" stroke-linecap="round"/><circle cx="84" cy="81" r="17" fill="#8bbd9e" stroke="#28634e" stroke-width="3"/><path d="M76 81L82 87L92 75" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div><div><strong>Book Workflow Manager</strong><small id="brand-site" class="hidden"></small></div></div>
  <div class="root" id="root-card"><b>Папка библиотеки</b><div class="root-path" id="root-path">Не выбрана</div><button id="choose-root">Выбрать папку…</button></div>
  <div class="side-scroll"><div class="side-label">Каталог</div><nav class="nav" id="base-nav"></nav><div class="website-only"><div class="side-label">Сайт</div><nav class="nav" id="website-nav"></nav></div><div class="side-label">Языки и категории</div><nav class="nav" id="langs"></nav><div class="side-label">Авторы</div><nav class="nav"><button id="authors-filter">Выбрать автора…</button></nav></div>
- <div class="side-footer nav hidden" aria-hidden="true"><button id="create-language">+ Язык / категория</button><button id="sync-settings">Интеграции</button><button id="sync-now"><span class="sync-dot" id="sync-dot"></span>Синхронизировать</button><button id="export-backup">Экспорт сведений</button><button id="import-backup">Импорт сведений</button><button id="theme-button">Оформление</button><button id="formats-button">Обязательные форматы</button><button id="language-button">Язык интерфейса</button><button id="update-button">Проверить обновления · 1.3.6</button></div>
+ <div class="side-footer nav hidden" aria-hidden="true"><button id="create-language">+ Язык / категория</button><button id="sync-settings">Интеграции</button><button id="sync-now"><span class="sync-dot" id="sync-dot"></span>Синхронизировать</button><button id="export-backup">Экспорт сведений</button><button id="import-backup">Импорт сведений</button><button id="theme-button">Оформление</button><button id="formats-button">Обязательные форматы</button><button id="language-button">Язык интерфейса</button><button id="update-button">Проверить обновления · 1.3.7</button></div>
 </aside>
 <div class="split" id="split-left" aria-label="Изменить ширину боковой панели"></div>
 <section class="main">
@@ -73,6 +76,8 @@ function searchKey(value){return String(value||"").normalize("NFC").replace(/İ/
 function getResults(books,opts){const q=searchKey(opts.query.trim());return books.filter(b=>stateFilter(b,opts.filter)&&diagnosticMatch(b,opts.issue)&&(!opts.lang||b.language===opts.lang)&&(!opts.category||b.category===opts.category)&&(!opts.author||authorKey(b.author)===authorKey(opts.author))&&(!opts.missing||!b.files[opts.missing]||!b.files[opts.missing].size)&&(!q||searchKey(b.title+" "+b.author).indexOf(q)>=0)).sort((a,b)=>opts.sort==="author"?a.author.localeCompare(b.author)||a.title.localeCompare(b.title):opts.sort==="category"?catLabel(a.category).localeCompare(catLabel(b.category))||a.title.localeCompare(b.title):opts.sort==="progress"?(a.progress==null?a.present/(a.total||6):a.progress/100)-(b.progress==null?b.present/(b.total||6):b.progress/100)||a.title.localeCompare(b.title):opts.sort==="recent"?b.modified-a.modified:opts.sort==="completed"?(Date.parse(b.readyAt)||0)-(Date.parse(a.readyAt)||0)||a.title.localeCompare(b.title):a.title.localeCompare(b.title))}
 function currentResults(){return getResults(data.books,{query:$("search").value,filter,lang,category,issue:issueGroup,author:$("author-filter").value,missing:$("missing-filter").value,sort:$("sort").value})}
 function canEmbed(b){const f=b.files,alts=b.alternatives||{};return !!(f.epub&&f.epub.size&&f.jpg&&f.jpg.size&&(alts.epub||[]).length===1&&(alts.jpg||[]).length===1&&!(b.epubCheck&&b.epubCheck.error))}
+function canMakeMockup(b){const f=b.files,alts=b.alternatives||{};return !f.png&&!(alts.png||[]).length&&!!f.jpg&&f.jpg.size>0&&!f.jpg.issue&&(alts.jpg||[]).length===1}
+function canEditMockup(b){const f=b.files,alts=b.alternatives||{};return !!f.png&&(alts.png||[]).length===1&&!!f.jpg&&f.jpg.size>0&&!f.jpg.issue&&(alts.jpg||[]).length===1}
 function canMakePDF(b){const f=b.files.docx,alts=b.alternatives||{};return !b.files.pdf&&!(alts.pdf||[]).length&&!!f&&f.size>0&&(alts.docx||[]).length===1&&["doc","docx"].includes(f.actualFormat)}
 function reconcileSelection(list){const paths=new Set(list.map(b=>b.path));if(selected&&!paths.has(selected)&&!descDirty){selected="";detail=null;detailToken++;$("detail").classList.remove("busy");drawDetail()}multi=new Set(Array.from(multi).filter(p=>paths.has(p)));if(!paths.has(selectionAnchor))selectionAnchor=""}
 function size(n){return n>=1048576?(n/1048576).toFixed(1)+" МБ":n>=1024?Math.round(n/1024)+" КБ":n+" Б"}
@@ -165,8 +170,11 @@ function drawDetail(){
  const d=detail&&detail.path===selected?detail:b;
  const check=d.epubCheck,coverOK=!!(check&&check.cover),coverText=check&&check.error?"Не удалось прочитать структуру EPUB":coverOK?"Обложка встроена":"Обложка отсутствует";
  const marker=(d.diagnostics||[]).map(w=>'<li>'+esc(w.message)+(w.expected?'<small>'+esc(w.name)+' → '+esc(w.expected)+'</small>':'')+((w.code==="name"||w.code==="extension")&&native?'<button data-correct="'+w.code+'">Исправить</button>':'')+'</li>').join("");
- $("detail").innerHTML='<div class="cover-area"><div class="coverwrap" id="cover-image">'+(d.files.jpg&&thumbCache.get(thumbKey(d,"jpg",550))?'<img alt="" src="'+esc(thumbCache.get(thumbKey(d,"jpg",550)))+'">':"▤")+'</div><div class="bookmeta"><div class="bookmeta-top"><h2>'+esc(b.title)+'</h2><button id="rename-book" class="edit-pencil" title="Изменить сведения" aria-label="Изменить сведения" '+(!native?"disabled":"")+'>✎</button></div><p>'+esc(b.author||"Автор не указан")+'</p><p>'+esc(b.language)+' · '+esc(catLabel(b.category))+'</p>'+pLabel(b)+manualBadge(b)+completionLabel(b)+'</div></div><div class="progress-block"><div class="topline">Готовность <b>'+b.progress+'%</b></div><div class="bar"><i style="width:'+b.progress+'%"></i></div><small>'+b.present+' / '+(b.total||6)+' · Файлы книги<br>'+ (b.category===UNCATEGORIZED?"⚠ Категория не выбрана":"✓ Категория выбрана")+(data.requiredFormats&&!data.requiredFormats.includes("epub")?"":"<br>"+(coverOK?"✓ Обложка встроена":"⚠ Обложка EPUB не подтверждена"))+'</small></div><div class="section"><div class="section-head"><h3>Файлы книги</h3><span class="hint">На исходном диске</span></div>'+Object.keys(TYPES).map(k=>{const f=d.files[k],alts=d.alternatives[k]||[],required=(data.requiredFormats||Object.keys(BASE_TYPES)).includes(k),view=filePresentation(f,alts,required);return '<div class="file-row"><span class="type '+view.cls+'">'+k.toUpperCase()+'</span><div class="fdata"><b title="'+esc(f?f.name:TYPES[k])+'">'+esc(TYPES[k])+(required?'':' · Необязательный')+'</b><small class="status-'+view.cls+'" title="'+esc(f?(f.name+" · "+view.label):alts.join(", "))+'">'+esc(view.label)+'</small></div>'+(f?'<button class="small" data-file="'+k+'" '+(!native?"disabled":"")+'>Открыть</button>':'')+'<button class="small" data-attach="'+k+'" '+(!native?"disabled":"")+' title="'+(f?"Заменить":"Добавить")+'">＋</button></div>' +(k==="epub"&&f?'<div class="epub-status '+(coverOK?"ok":"warn")+'">'+esc(coverText)+(native&&canEmbed(d)?'<button id="embed" class="primary">'+(coverOK?"Заменить обложку EPUB":"Вставить JPG")+'</button>':'')+'</div>':'')+(f&&f.issue&&!f.ignored&&f.severity==="warning"&&k!=="epub"&&native?'<div class="epub-status"><button data-ignore="'+k+'">Игнорировать предупреждение</button></div>':'')}).join("")+'</div>'+(marker||b.duplicate?'<div class="warning"><b>Замечания</b><ul>'+marker+(b.duplicate?"<li>Возможный дубликат книги</li>":"")+'</ul></div>':'')+'<div class="section"><div class="section-head"><h3>Описание TXT</h3><button id="save-desc" class="small primary" '+(!native||!detail||d.descriptionWarning?"disabled":"")+'>Сохранить</button></div><textarea class="description" id="description" placeholder="Напишите 2–3 предложения о книге…" '+(!detail||d.descriptionWarning?"disabled":"")+'>'+esc(d.description||"")+'</textarea>'+(d.descriptionWarning?'<div class="warning">'+esc(d.descriptionWarning)+'</div>':'<p class="hint">Создаётся или обновляется TXT прямо в папке книги.</p>')+'</div><div class="section website-only"><div><div class="section-head" style="margin-top:13px"><h3>Публикация</h3>'+pLabel(b)+'</div><button id="link-online" class="wide" '+(!native||!data.synced?"disabled":"")+'>Сопоставить с сайтом…</button><p class="hint">'+(status(b)==="not-found"?"Точного совпадения в последнем успешно загруженном каталоге нет.":status(b)==="unknown"?"Сначала подключите опубликованный каталог.":"Состояние по последней синхронизации.")+'</p></div></div>';
+ $("detail").innerHTML='<div class="cover-area"><div class="coverwrap" id="cover-image">'+(d.files.jpg&&thumbCache.get(thumbKey(d,"jpg",550))?'<img alt="" src="'+esc(thumbCache.get(thumbKey(d,"jpg",550)))+'">':"▤")+'</div><div class="bookmeta"><div class="bookmeta-top"><h2>'+esc(b.title)+'</h2><button id="rename-book" class="edit-pencil" title="Изменить сведения" aria-label="Изменить сведения" '+(!native?"disabled":"")+'>✎</button></div><p>'+esc(b.author||"Автор не указан")+'</p><p>'+esc(b.language)+' · '+esc(catLabel(b.category))+'</p>'+pLabel(b)+manualBadge(b)+completionLabel(b)+'</div></div><div class="progress-block"><div class="topline">Готовность <b>'+b.progress+'%</b></div><div class="bar"><i style="width:'+b.progress+'%"></i></div><small>'+b.present+' / '+(b.total||6)+' · Файлы книги<br>'+ (b.category===UNCATEGORIZED?"⚠ Категория не выбрана":"✓ Категория выбрана")+(data.requiredFormats&&!data.requiredFormats.includes("epub")?"":"<br>"+(coverOK?"✓ Обложка встроена":"⚠ Обложка EPUB не подтверждена"))+'</small></div><div class="section"><div class="section-head"><h3>Файлы книги</h3><span class="hint">На исходном диске</span></div>'+Object.keys(TYPES).map(k=>{const f=d.files[k],alts=d.alternatives[k]||[],required=(data.requiredFormats||Object.keys(BASE_TYPES)).includes(k),view=filePresentation(f,alts,required);return '<div class="file-row"><span class="type '+view.cls+'">'+k.toUpperCase()+'</span><div class="fdata"><b title="'+esc(f?f.name:TYPES[k])+'">'+esc(TYPES[k])+(required?'':' · Необязательный')+'</b><small class="status-'+view.cls+'" title="'+esc(f?(f.name+" · "+view.label):alts.join(", "))+'">'+esc(view.label)+'</small></div>'+(f?'<button class="small" data-file="'+k+'" '+(!native?"disabled":"")+'>Открыть</button>':'')+'<button class="small" data-attach="'+k+'" '+(!native?"disabled":"")+' title="'+(f?"Заменить":"Добавить")+'">＋</button></div>'  +(k==="pdf"&&native&&canMakePDF(d)?'<div class="epub-status"><button id="create-pdf" class="primary">Создать PDF</button></div>':'')+(k==="png"&&native&&canMakeMockup(d)?'<div class="epub-status"><button id="create-mockup" class="primary">Создать мокап</button></div>':'')+(k==="png"&&native&&canEditMockup(d)?'<div class="epub-status"><button id="edit-mockup">Изменить мокап</button></div>':'')+(k==="epub"&&f?'<div class="epub-status '+(coverOK?"ok":"warn")+'">'+esc(coverText)+(native&&canEmbed(d)?'<button id="embed" class="primary">'+(coverOK?"Заменить обложку EPUB":"Вставить JPG")+'</button>':'')+'</div>':'')+(f&&f.issue&&!f.ignored&&f.severity==="warning"&&k!=="epub"&&native?'<div class="epub-status"><button data-ignore="'+k+'">Игнорировать предупреждение</button></div>':'')}).join("")+'</div>'+(marker||b.duplicate?'<div class="warning"><b>Замечания</b><ul>'+marker+(b.duplicate?"<li>Возможный дубликат книги</li>":"")+'</ul></div>':'')+'<div class="section"><div class="section-head"><h3>Описание TXT</h3><button id="save-desc" class="small primary" '+(!native||!detail||d.descriptionWarning?"disabled":"")+'>Сохранить</button></div><textarea class="description" id="description" placeholder="Напишите 2–3 предложения о книге…" '+(!detail||d.descriptionWarning?"disabled":"")+'>'+esc(d.description||"")+'</textarea>'+(d.descriptionWarning?'<div class="warning">'+esc(d.descriptionWarning)+'</div>':'<p class="hint">Создаётся или обновляется TXT прямо в папке книги.</p>')+'</div><div class="section website-only"><div><div class="section-head" style="margin-top:13px"><h3>Публикация</h3>'+pLabel(b)+'</div><button id="link-online" class="wide" '+(!native||!data.synced?"disabled":"")+'>Сопоставить с сайтом…</button><p class="hint">'+(status(b)==="not-found"?"Точного совпадения в последнем успешно загруженном каталоге нет.":status(b)==="unknown"?"Сначала подключите опубликованный каталог.":"Состояние по последней синхронизации.")+'</p></div></div>';
  $("rename-book").onclick=()=>renameDialog(b);
+ if($("create-pdf"))$("create-pdf").onclick=async()=>{const btn=$("create-pdf");btn.disabled=true;btn.textContent="Создание PDF…";try{await mutate("create_pdf",{path:b.path},"PDF создан. Проверьте оформление.")}finally{if(btn.isConnected){btn.disabled=false;btn.textContent="Создать PDF"}}};
+ if($("create-mockup"))$("create-mockup").onclick=async()=>{const btn=$("create-mockup");btn.disabled=true;btn.textContent="Создание мокапа…";try{if(await ensureMockupTemplate())await mutate("create_mockup",{path:b.path},"Мокап создан")}catch(e){infoError(e)}finally{if(btn.isConnected){btn.disabled=false;btn.textContent="Создать мокап"}}};
+ if($("edit-mockup"))$("edit-mockup").onclick=()=>mockupEditor(b);
  if(native&&d.files.docx&&(d.files.docx.actualFormat!=="docx"||!d.files.docx.name.toLowerCase().endsWith(".docx"))){const btn=document.createElement("button");btn.className="wide";btn.textContent="Преобразовать в DOCX";btn.onclick=async()=>{if(await confirmDialog("Преобразовать в DOCX?","<p>Word или LibreOffice преобразует документ. Исходник сохраняется в скрытой резервной копии. Проверьте оформление.</p>","Продолжить"))await mutate("convert_word",{path:b.path},"Документ обработан")};const row=$("detail").querySelector('[data-attach="docx"]');if(row)row.parentElement.insertAdjacentElement("afterend",btn)}
  if(native&&data.integration&&data.integration.adminUrl&&!b.manualPublicationAt&&status(b)!=="published"){const btn=document.createElement("button");btn.className="wide primary";btn.textContent="Опубликовать на сайте";btn.onclick=()=>publishDialog(b);$("link-online").insertAdjacentElement("afterend",btn)}
 
@@ -256,11 +264,11 @@ function reviewImport(rows){
 function bulkDialog(event){
  if(!native||busy||scanning)return;
  const paths=selectionPaths().length?selectionPaths():selected?[selected]:[],books=data.books.filter(b=>paths.includes(b.path));if(!books.length)return;
- let actions=[["open","Открыть папку"],["edit","Изменить сведения"],["category","Изменить категорию"],["convert_word","Преобразовать в DOCX"],["create_pdf","Создать недостающие PDF"],["auto_fix","Автоисправление"],["embed_cover","Вставить / заменить обложку EPUB"],["correct","Исправить названия файлов"],["zip","Экспорт книг в ZIP"],["trash","Переместить в корзину"]];
+ let actions=[["open","Открыть папку"],["edit","Изменить сведения"],["category","Изменить категорию"],["convert_word","Преобразовать в DOCX"],["create_pdf","Создать недостающие PDF"],["create_mockup","Создать недостающие мокапы"],["auto_fix","Автоисправление"],["embed_cover","Вставить / заменить обложку EPUB"],["correct","Исправить названия файлов"],["zip","Экспорт книг в ZIP"],["trash","Переместить в корзину"]];
  if(books.some(b=>ready(b)&&!b.manualPublicationAt&&status(b)!=="published"))actions.splice(actions.length-1,0,["mark_manual","Отметить как опубликованные вручную"]);
  if(books.some(b=>b.manualPublicationAt))actions.splice(actions.length-1,0,["unmark_manual","Снять отметку о публикации"]);
  if(data.integration&&data.integration.adminUrl&&books.some(b=>!b.manualPublicationAt&&status(b)!=="published"))actions.splice(actions.length-1,0,["publish","Опубликовать на сайте"]);
- actions=actions.filter(a=>a[0]!=="create_pdf"||books.some(canMakePDF)).filter(a=>a[0]!=="embed_cover"||books.some(canEmbed));
+ actions=actions.filter(a=>a[0]!=="create_pdf"||books.some(canMakePDF)).filter(a=>a[0]!=="embed_cover"||books.some(canEmbed)).filter(a=>a[0]!=="create_mockup"||books.some(canMakeMockup));
  const buttons=actions.map(a=>'<button data-bulk="'+a[0]+'">'+esc(a[1])+'</button>').join("");
  if(event){
    $("modals").innerHTML='<div class="context-shade"><div class="context-menu" id="context-menu" role="menu"><div class="context-caption">Выбрано: '+books.length+'</div>'+buttons+'</div></div>';
@@ -280,6 +288,7 @@ function bulkDialog(event){
    if(action==="category"){bulkCategory(books);return}
    if(action==="correct"){await correctFiles(paths,"name");return}
    if(action==="create_pdf"){await batchPdf(books);return}
+   if(action==="create_mockup"){await batchMockup(books);return}
    if(action==="auto_fix"){await autoFix(books,"all");return}
    if(action==="zip"){await exportSelected(paths);return}
    if(action==="mark_manual"||action==="unmark_manual"){
@@ -296,7 +305,7 @@ function bulkDialog(event){
 function bulkRename(books){const rows=books.map(b=>Object.assign({},b));modal("Изменить сведения",'<div id="rename-rows">'+rows.map((b,i)=>'<div class="import-row"><label class="label">Название</label><input data-row="'+i+'" data-rfield="title" value="'+esc(b.title)+'"><label class="label">Автор</label><input data-row="'+i+'" data-rfield="author" value="'+esc(b.author)+'"></div>').join("")+'</div>','<button id="modal-cancel">Отмена</button><button id="bulk-save" class="primary">Сохранить</button>');$("modal-cancel").onclick=closeModal;$("modals").querySelectorAll("[data-rfield]").forEach(el=>el.oninput=()=>rows[Number(el.dataset.row)][el.dataset.rfield]=el.value);$("bulk-save").onclick=async()=>{if(rows.some(r=>!r.title.trim())){showToast("Укажите название",true);return}closeModal();await batchRun("Изменить сведения",rows,b=>request("rename",{path:b.path,title:b.title,author:b.author}))}}
 function bulkCategory(books){modal("Изменить категорию",'<label class="label">Язык</label><select id="bulk-lang">'+data.languages.map(l=>option(l.name,l.name,books[0].language)).join("")+'</select><label class="label">Категория</label><select id="bulk-cat"></select><p>Папки выбранных книг будут перемещены. При совпадении названий операция пропускается.</p>','<button id="modal-cancel">Отмена</button><button id="bulk-save" class="primary">Сохранить</button>');function cats(){$("bulk-cat").innerHTML=categoryOptions(data.languages.find(l=>l.name===$("bulk-lang").value),UNCATEGORIZED)}cats();$("bulk-lang").onchange=cats;$("modal-cancel").onclick=closeModal;$("bulk-save").onclick=async()=>{const language=$("bulk-lang").value,category=$("bulk-cat").value;closeModal();await batchRun("Изменить категорию",books,b=>request("rename",{path:b.path,title:b.title,author:b.author,language,category}))}}
 async function exportSelected(paths){try{const args={paths,kinds:Object.keys(TYPES),allFiles:false};const r=await request("archive_plan",args);if(!r.count)return;if(!await confirmDialog("Экспорт книг в ZIP","<p>"+r.count+" · "+size(r.size)+"</p>","Экспортировать"))return;const f=await request("choose_zip");if(f.cancelled)return;busy=true;showToast("Создание ZIP…");await request("archive_export",Object.assign(args,{target:f.target}));showToast("Архив ZIP сохранён")}catch(e){infoError(e)}finally{busy=false}}
-async function historyDialog(){try{const r=await request("history"),labels={authors:"Объединение авторов",rename:"Изменить сведения","rename-manual":"Изменить сведения",create:"Добавление книг",convert:"Преобразовать в DOCX",cover:"Вставить JPG в EPUB","auto-fix":"Автоисправление","create-pdf":"Создание PDF",attach:"Добавить готовый файл"};modal("История изменений",'<div class="changes">'+r.rows.map(x=>'<div><b>'+esc(labels[x.label]||x.label)+'</b> · '+esc(x.created)+'<br>'+esc(x.old_path)+(x.new_path?' → '+esc(x.new_path):"")+(x.undone?" · Отменено":"")+'</div>').join("")+'</div>','<button id="modal-cancel">Закрыть</button><button id="undo-change" '+(!r.rows.some(x=>x.label==="rename"&&!x.undone)?"disabled":"")+'>Отменить последнее переименование</button>');$("modal-cancel").onclick=closeModal;$("undo-change").onclick=async()=>{closeModal();if(await confirmDialog("Отменить последнее переименование?","<p>Отмена возможна, если папка не изменилась.</p>","Отменить"))await mutate("undo_rename",{},"Изменение отменено")}}catch(e){infoError(e)}}
+async function historyDialog(){try{const r=await request("history"),labels={authors:"Объединение авторов",rename:"Изменить сведения","rename-manual":"Изменить сведения",create:"Добавление книг",convert:"Преобразовать в DOCX",cover:"Вставить JPG в EPUB","auto-fix":"Автоисправление","create-pdf":"Создание PDF","create-mockup":"Создание мокапа","edit-mockup":"Изменить мокап",attach:"Добавить готовый файл"};modal("История изменений",'<div class="changes">'+r.rows.map(x=>'<div><b>'+esc(labels[x.label]||x.label)+'</b> · '+esc(x.created)+'<br>'+esc(x.old_path)+(x.new_path?' → '+esc(x.new_path):"")+(x.undone?" · Отменено":"")+'</div>').join("")+'</div>','<button id="modal-cancel">Закрыть</button><button id="undo-change" '+(!r.rows.some(x=>x.label==="rename"&&!x.undone)?"disabled":"")+'>Отменить последнее переименование</button>');$("modal-cancel").onclick=closeModal;$("undo-change").onclick=async()=>{closeModal();if(await confirmDialog("Отменить последнее переименование?","<p>Отмена возможна, если папка не изменилась.</p>","Отменить"))await mutate("undo_rename",{},"Изменение отменено")}}catch(e){infoError(e)}}
 function fileStats(){modal("Статистика файлов",'<p>Книг: '+data.books.length+'</p>'+Object.keys(TYPES).map(k=>{const n=data.books.filter(b=>b.files[k]&&b.files[k].size>0).length;return '<div class="section-head"><b>'+k.toUpperCase()+'</b><span>'+n+' / '+data.books.length+'</span></div><div class="bar"><i style="width:'+(data.books.length?100*n/data.books.length:0)+'%"></i></div>'}).join(""),'<button id="modal-cancel">Закрыть</button>');$("modal-cancel").onclick=closeModal}
 async function integrationDialog(){
  try{const s=await request("settings");modal("Интеграции",'<p>Публикация через API сайта (бета)</p><label class="label">Название сайта</label><input id="admin-name" value="'+esc(s.name||"")+'"><label class="label">Адрес сайта</label><input id="admin-url" placeholder="https://www.example.org" value="'+esc(s.adminUrl||"")+'"><p>Войдите в отдельном окне администратора, затем закройте его и нажмите «Синхронизировать». Сессия хранится только до выхода из программы.</p><p><button id="supabase-config">Настроить Supabase (только чтение)</button></p>','<button id="modal-cancel">Закрыть</button><button id="disconnect-admin" class="danger">Отключить</button><button id="connect-admin" class="primary">Войти на сайт</button>');
@@ -324,6 +333,92 @@ async function publishDialog(b,remaining){
  };
 }
 
+async function chooseMockupTemplate(){
+ const r=await request("choose_mockup_template");
+ if(r.cancelled)return false;
+ if(!r.configured)throw Error("Сначала выберите шаблон мокапа.");
+ showToast("Шаблон мокапа сохранён");return true;
+}
+async function ensureMockupTemplate(){
+ const s=await request("mockup_settings");
+ if(s.configured)return true;
+ if(!await confirmDialog("Выберите PSD-шаблон мокапа","<p>Выберите один раз совместимый PSD с отдельными слоями фона, тени, обложки и бликов.</p><p>Обложка будет растянута до границ шаблона.</p>","Выбрать шаблон"))return false;
+ return chooseMockupTemplate();
+}
+async function mockupSettingsDialog(){
+ try{const s=await request("mockup_settings");
+ modal("Шаблон мокапа",'<p>'+(s.configured?esc(s.name)+" · "+s.width+" × "+s.height+" px":"Шаблон не выбран")+'</p><p>Выберите один раз совместимый PSD с отдельными слоями фона, тени, обложки и бликов.</p><p>Обложка будет растянута до границ шаблона.</p>','<button id="modal-cancel">Закрыть</button><button class="primary" id="choose-template">'+(s.configured?"Заменить шаблон":"Выбрать шаблон")+'</button>');
+ $("modal-cancel").onclick=closeModal;$("choose-template").onclick=async()=>{closeModal();try{await chooseMockupTemplate()}catch(e){infoError(e)}};
+ }catch(e){infoError(e)}
+}
+async function mockupEditor(b){
+ if(!native||busy||scanning||!canEditMockup(b)&&!(detail&&detail.path===b.path&&canEditMockup(detail)))return;
+ try{
+  if(!await ensureMockupTemplate())return;
+  const state=await request("mockup_edit_state",{path:b.path});
+  const labels={width:"Ширина",height:"Высота",x:"Сдвиг по горизонтали",y:"Сдвиг по вертикали"};
+  const defaults={mode:"stretch",width:100,height:100,x:0,y:0};
+  let placement=Object.assign({},defaults,state.placement),generation=0,rendering=false,timer=null,drag=null,lastPreview=-1;
+  const sliders=Object.keys(labels).map(k=>'<label for="mk-'+k+'"><span class="adjust-label">'+esc(labels[k])+'<output id="mkv-'+k+'"></output></span><input id="mk-'+k+'" type="range" min="'+(k==="x"||k==="y"?-50:50)+'" max="'+(k==="x"||k==="y"?50:200)+'" step="1"></label>').join("");
+  modal("Изменить мокап",'<div class="mockup-editor"><div><div class="mockup-stage" id="mockup-stage" style="padding-top:'+state.height/state.width*100+'%"><img id="mockup-preview" alt="Предпросмотр мокапа" draggable="false"></div><div id="mockup-preview-status" class="mockup-status" role="status"></div><p class="hint">Перетаскивайте обложку мышью для изменения положения.</p></div><div class="mockup-controls"><label for="mk-mode">Размещение</label><select id="mk-mode"><option value="stretch">Растянуть до границ</option><option value="fit">Вписать целиком</option></select>'+sliders+'<button id="mk-reset">Восстановить автоматический размер</button><p class="hint">Уменьшите обложку, если текст находится слишком близко к краю. При уменьшении могут появиться белые поля.</p></div></div><p>Предыдущий PNG сохранится в скрытой резервной копии. JPG не изменится.</p>','<button id="mk-retry" class="hidden">Повторить предпросмотр</button><button id="modal-cancel">Отмена</button><button class="primary" disabled id="mk-save">Сохранить мокап</button>');
+  $("modals").querySelector(".modal").classList.add("mockup-modal");
+  const stage=$("mockup-stage"),image=$("mockup-preview"),status=$("mockup-preview-status"),save=$("mk-save"),retry=$("mk-retry");
+  function syncControls(){
+   $("mk-mode").value=placement.mode;
+   Object.keys(labels).forEach(k=>{$("mk-"+k).value=placement[k];$("mkv-"+k).textContent=(k==="x"||k==="y")&&placement[k]>0?"+"+placement[k]+"%":placement[k]+"%"});
+  }
+  function schedule(delay=210){
+   if(!stage.isConnected)return;
+   generation++;save.disabled=true;retry.classList.add("hidden");status.textContent="Обновление предпросмотра…";clearTimeout(timer);
+   timer=setTimeout(render,delay);
+  }
+  async function render(){
+   if(!stage.isConnected||rendering)return;
+   rendering=true;const current=generation,payload=Object.assign({},placement);
+   try{
+    const r=await request("preview_mockup_edit",{path:b.path,token:state.token,placement:payload});
+    if(stage.isConnected&&current===generation){
+     image.src=r.data;lastPreview=current;save.disabled=false;status.textContent=state.width+" × "+state.height+" px";
+    }
+   }catch(e){if(stage.isConnected&&current===generation){status.textContent=e.message||String(e);retry.classList.remove("hidden")}}
+   finally{rendering=false;if(stage.isConnected&&generation!==current){clearTimeout(timer);timer=setTimeout(render,160)}}
+  }
+  const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,Math.round(n)));
+  Object.keys(labels).forEach(k=>$("mk-"+k).oninput=e=>{placement[k]=Number(e.target.value);syncControls();schedule()});
+  $("mk-mode").onchange=e=>{placement.mode=e.target.value;schedule()};
+  $("mk-reset").onclick=()=>{placement=Object.assign({},defaults);syncControls();schedule(0)};
+  stage.onpointerdown=e=>{
+   if(e.button!==0||!image.src)return;
+   const r=stage.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height,f=state.face;
+   if(x<f.x||y<f.y||x>f.x+f.width||y>f.y+f.height)return;
+   drag={id:e.pointerId,startX:e.clientX,startY:e.clientY,x:placement.x,y:placement.y,w:r.width*f.width,h:r.height*f.height};
+   if(stage.setPointerCapture)stage.setPointerCapture(e.pointerId);e.preventDefault();
+  };
+  stage.onpointermove=e=>{
+   if(!drag||drag.id!==e.pointerId)return;
+   const x=clamp(drag.x+(e.clientX-drag.startX)/drag.w*100,-50,50),y=clamp(drag.y+(e.clientY-drag.startY)/drag.h*100,-50,50);
+   if(x===placement.x&&y===placement.y)return;
+   placement.x=x;placement.y=y;syncControls();schedule();e.preventDefault();
+  };
+  stage.onpointerup=stage.onpointercancel=e=>{if(drag&&drag.id===e.pointerId){drag=null;schedule(0)}};
+  retry.onclick=()=>schedule(0);
+  $("modal-cancel").onclick=closeModal;
+  save.onclick=async()=>{
+   if(lastPreview!==generation||save.disabled)return;
+   const payload={path:b.path,token:state.token,placement:Object.assign({},placement)};
+   closeModal();await mutate("replace_mockup",payload,"Мокап изменён");
+  };
+  syncControls();schedule(0);
+ }catch(e){infoError(e)}
+}
+async function batchMockup(books){
+ if(!native||busy||scanning)return;
+ const eligible=books.filter(canMakeMockup);if(!eligible.length)return;
+ try{if(!await ensureMockupTemplate())return;
+ if(!await confirmDialog("Создать недостающие мокапы",'<p>Книг: '+eligible.length+' / '+books.length+'</p><p>Исходные JPG и существующие PNG не изменяются.</p>',"Создать мокапы"))return;
+ await batchRun("Создание мокапа",eligible,b=>request("create_mockup",{path:b.path}));
+ }catch(e){infoError(e)}
+}
 async function batchPdf(books){
  if(!native||busy||scanning)return;
  const eligible=books.filter(canMakePDF);
@@ -490,6 +585,7 @@ window.nativeMenu=function(command){
  const ids={choose:"choose-root",add:"add-book",refresh:"scan",hierarchy:"create-language",integrations:"sync-settings",sync:"sync-now",export:"export-backup",import:"import-backup",theme:"theme-button",formats:"formats-button",language:"language-button",update:"update-button"};
  if(busy||scanning){showToast("Проверка файлов…");return}
  if($("modals").children.length){showToast("Сначала закройте открытое окно");return}
+ if(command==="mockup-template"){mockupSettingsDialog();return}
  if(command==="authors"){authorDialog();return}
  if(command==="bulk"){bulkDialog();return}
  if(command==="auto-fix"){autoFix(currentResults(),"all");return}
@@ -497,7 +593,7 @@ window.nativeMenu=function(command){
  if(command==="history"){historyDialog();return}
  if(command==="file-stats"){fileStats();return}
  if(command==="export-zip"){if(native)exportZip();return}
- if(command==="about"){modal("О программе",'<p><b>Book Workflow Manager 1.3.6</b></p><p>Каталог и подготовка книг. Локальное хранение и открытый исходный код.</p>','<button id="modal-cancel">Закрыть</button>');$("modal-cancel").onclick=closeModal;return}
+ if(command==="about"){modal("О программе",'<p><b>Book Workflow Manager 1.3.7</b></p><p>Каталог и подготовка книг. Локальное хранение и открытый исходный код.</p>','<button id="modal-cancel">Закрыть</button>');$("modal-cancel").onclick=closeModal;return}
  if(command==="sync"&&!(data.integration&&data.integration.connected)){showToast("Сначала подключите сайт");return}
  const id=ids[command],el=id?$(id):null;
  if(el&&!el.disabled)el.click();else if(el&&scanning)showToast("Проверка файлов…");

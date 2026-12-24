@@ -1,6 +1,7 @@
 import Cocoa
 import WebKit
 import PDFKit
+import ImageIO
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate {
     var window: NSWindow!
@@ -125,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         command(settings,"Выбрать папку библиотеки","choose")
         command(settings,"Интеграции","integrations")
         command(settings,"Обязательные форматы","formats")
+        command(settings,"Шаблон мокапа","mockup-template")
         command(settings,"Язык интерфейса","language")
         command(settings,"Оформление","theme")
         let help=submenu(t("Помощь"))
@@ -299,6 +301,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             if panel.runModal() == .OK, let url=panel.url {
                 dispatchBackend(id,["action":"set_root","source":url.path])
             } else { respond(id,["ok":true,"cancelled":true]) }
+        case "choose_mockup_template":
+            let panel=NSOpenPanel()
+            panel.title=t("Выберите PSD-шаблон мокапа")
+            panel.canChooseDirectories=false; panel.canChooseFiles=true; panel.allowsMultipleSelection=false
+            panel.allowedFileTypes=["psd"]
+            if panel.runModal() == .OK, let url=panel.url {
+                dispatchBackend(id,["action":"import_mockup_template","source":url.path])
+            } else { respond(id,["ok":true,"cancelled":true]) }
         case "choose_file":
             let types:[String:[String]]=["pdf":["pdf"],"docx":["docx","doc"],"epub":["epub"],"jpg":["jpg","jpeg"],"png":["png"],"txt":["txt"]]
             guard let kind=body["kind"] as? String, kind.range(of:"^[a-z0-9]{1,10}$",options:.regularExpression) != nil else { failure(id,t("Неизвестный формат.")); return }
@@ -349,6 +359,125 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 }
+// Headless native rendering: ImageIO reads the real cover image, CoreGraphics
+// stretches it to the template rectangle and composites the extracted layers.
+private struct MockupLayer: Decodable {
+    let x:Int, y:Int, width:Int, height:Int
+    let png:Data
+    func image() -> CGImage? {
+        guard let src=CGImageSourceCreateWithData(png as CFData,nil),
+              let im=CGImageSourceCreateImageAtIndex(src,0,nil),
+              im.width==width, im.height==height else { return nil }
+        return im
+    }
+}
+private struct MockupTemplate: Decodable {
+    let version:Int, width:Int, height:Int
+    let layers:[String:MockupLayer]
+    let shadowBlend:String, highlightBlend:String
+    let contrast:[[Int]]?
+}
+private func mockupContext(_ w:Int,_ h:Int) -> CGContext? {
+    guard w>0,h>0,w<=2048,h<=2048,w*h<=4000000,
+          let color=CGColorSpace(name:CGColorSpace.sRGB) else { return nil }
+    return CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,space:color,
+                     bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+}
+private func mockupRect(_ layer:MockupLayer,_ h:Int,_ x:Int=0,_ y:Int=0) -> CGRect {
+    return CGRect(x:CGFloat(layer.x-x),y:CGFloat(h-(layer.y-y)-layer.height),
+                  width:CGFloat(layer.width),height:CGFloat(layer.height))
+}
+private struct MockupPlacement: Decodable {
+    let mode:String
+    let width:Int, height:Int, x:Int, y:Int
+    var valid:Bool {
+        return ["stretch","fit"].contains(mode) && (50...200).contains(width) && (50...200).contains(height) && (-50...50).contains(x) && (-50...50).contains(y)
+    }
+    static let standard=MockupPlacement(mode:"stretch",width:100,height:100,x:0,y:0)
+}
+private func mockupPlacementRect(_ place:MockupPlacement,_ bounds:CGRect,_ image:CGImage) -> CGRect {
+    var w=bounds.width,h=bounds.height
+    if place.mode=="fit" {
+        let ratio=min(w/CGFloat(image.width),h/CGFloat(image.height))
+        w=CGFloat(image.width)*ratio;h=CGFloat(image.height)*ratio
+    }
+    w *= CGFloat(place.width)/100;h *= CGFloat(place.height)/100
+    let x=bounds.midX-w/2+bounds.width*CGFloat(place.x)/100
+    let y=bounds.midY-h/2-bounds.height*CGFloat(place.y)/100
+    return CGRect(x:x,y:y,width:w,height:h)
+}
+private func renderBookMockup(_ templatePath:String,_ coverPath:String,_ outputPath:String,_ placement:MockupPlacement = .standard) -> Bool {
+    guard let data=try? Data(contentsOf:URL(fileURLWithPath:templatePath)),
+          data.count<=32*1024*1024,
+          let spec=try? JSONDecoder().decode(MockupTemplate.self,from:data),spec.version==1,
+          let bg=spec.layers["background"],let shadow=spec.layers["shadow"],
+          let cover=spec.layers["cover"],let highlight=spec.layers["highlights"],
+          let backgroundImage=bg.image(),let shadowImage=shadow.image(),
+          let mask=cover.image(),let highlightImage=highlight.image(),
+          let canvas=mockupContext(spec.width,spec.height),
+          let front=mockupContext(cover.width,cover.height),
+          cover.x>=0,cover.y>=0,cover.x+cover.width<=spec.width,cover.y+cover.height<=spec.height,
+          let source=CGImageSourceCreateWithURL(URL(fileURLWithPath:coverPath) as CFURL,nil),
+          let coverImage=CGImageSourceCreateThumbnailAtIndex(source,0,[
+                kCGImageSourceCreateThumbnailFromImageAlways as String:true,
+                kCGImageSourceCreateThumbnailWithTransform as String:true,
+                kCGImageSourceThumbnailMaxPixelSize as String:4096
+          ] as [String:Any] as CFDictionary) else { return false }
+    let full=CGRect(x:0,y:0,width:CGFloat(spec.width),height:CGFloat(spec.height))
+    let coverRect=CGRect(x:0,y:0,width:CGFloat(cover.width),height:CGFloat(cover.height))
+    canvas.setFillColor(red:1,green:1,blue:1,alpha:1);canvas.fill(full)
+    canvas.interpolationQuality = .high
+    canvas.draw(backgroundImage,in:mockupRect(bg,spec.height))
+    canvas.setBlendMode(spec.shadowBlend=="lbrn" ? .plusDarker : (spec.shadowBlend=="mul" ? .multiply : .normal))
+    canvas.draw(shadowImage,in:mockupRect(shadow,spec.height))
+    canvas.setBlendMode(.normal)
+    front.interpolationQuality = .high
+    front.setFillColor(red:1,green:1,blue:1,alpha:1);front.fill(coverRect)
+    // Independent width and height scaling exactly follows the original workflow.
+    front.draw(coverImage,in:mockupPlacementRect(placement,coverRect,coverImage))
+    front.setBlendMode(spec.highlightBlend=="scrn" ? .screen : .normal)
+    front.draw(highlightImage,in:mockupRect(highlight,cover.height,cover.x,cover.y))
+    front.setBlendMode(.destinationIn)
+    front.draw(mask,in:coverRect)
+    guard let face=front.makeImage() else {return false}
+    canvas.draw(face,in:mockupRect(cover,spec.height))
+    // Apply the compatible master RGB contrast curve after compositing.
+    if let points=spec.contrast,points.count>=2,points.count<=32,
+       points.allSatisfy({$0.count==2 && $0.allSatisfy({(0...255).contains($0)})}),
+       points.first==[0,0],points.last==[255,255],
+       zip(points,points.dropFirst()).allSatisfy({$0.0[0]<$0.1[0]}),
+       let buffer=canvas.data {
+        var lut=[UInt8](repeating:0,count:256)
+        var j=0
+        for v in 0...255 {
+            while j+1<points.count-1 && v>points[j+1][0] {j+=1}
+            let a=points[j],b=points[j+1]
+            let fraction=Double(v-a[0])/Double(b[0]-a[0])
+            let mapped=Double(a[1])+fraction*Double(b[1]-a[1])
+            lut[v]=UInt8(max(0,min(255,Int(mapped.rounded()))))
+        }
+        let pixels=buffer.bindMemory(to:UInt8.self,capacity:canvas.bytesPerRow*spec.height)
+        for row in 0..<spec.height {
+            for col in 0..<spec.width {
+                let i=row*canvas.bytesPerRow+col*4
+                pixels[i]=lut[Int(pixels[i])];pixels[i+1]=lut[Int(pixels[i+1])];pixels[i+2]=lut[Int(pixels[i+2])]
+            }
+        }
+    }
+    guard let output=canvas.makeImage(),
+          let dest=CGImageDestinationCreateWithURL(URL(fileURLWithPath:outputPath) as CFURL,"public.png" as CFString,1,nil) else {return false}
+    CGImageDestinationAddImage(dest,output,nil)
+    return CGImageDestinationFinalize(dest)
+}
+if CommandLine.arguments.count >= 5 && CommandLine.arguments[1] == "--render-mockup" {
+    var placement=MockupPlacement.standard
+    if CommandLine.arguments.count == 6 {
+        guard let value=try? JSONDecoder().decode(MockupPlacement.self,from:Data(CommandLine.arguments[5].utf8)),value.valid else {exit(1)}
+        placement=value
+    } else if CommandLine.arguments.count != 5 {exit(1)}
+    exit(renderBookMockup(CommandLine.arguments[2],CommandLine.arguments[3],CommandLine.arguments[4],placement) ? 0 : 1)
+}
+
 // Non-GUI mode for validating an exported PDF before it enters the library.
 if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--validate-pdf" {
     if let pdf = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[2])),

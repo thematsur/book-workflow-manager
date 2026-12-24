@@ -2,6 +2,7 @@ import base64
 import hashlib
 import struct
 import io
+import os
 import errno
 import importlib.util
 import json
@@ -81,6 +82,33 @@ def populate(folder,full=True):
     (folder/(name+".opf")).write_text("ignored",encoding="utf-8")
     (folder/(name+"_KC")).mkdir(exist_ok=True)
 
+def make_mockup_psd(path):
+    # Minimal 8-bit RGB, 64x64, flat-front template, with actual layer records.
+    records=[];pixels=[]
+    def layer(name,box,rgba,blend=b"norm",clipped=False,rle=False):
+        top,left,bottom,right=box;w=right-left;h=bottom-top
+        channels=[]
+        for cid,value in zip((0,1,2,-1),rgba):
+            if rle:
+                row=bytes([257-w,value])
+                data=struct.pack(">H",1)+struct.pack(">"+str(h)+"H",*([len(row)]*h))+row*h
+            else:
+                data=struct.pack(">H",0)+bytes([value])*(w*h)
+            channels.append((cid,len(data)));pixels.append(data)
+        pname=bytes([len(name)])+name
+        pname+=b"\0"*((-len(pname))%4)
+        extra=struct.pack(">II",0,0)+pname
+        records.append(struct.pack(">4iH",*box,len(channels))+b"".join(struct.pack(">hI",*c) for c in channels)+struct.pack(">4s4sBBBBI",b"8BIM",blend,255,int(clipped),0,0,len(extra))+extra)
+    layer(b"Highlights",(0,0,64,64),(255,255,255,0),b"scrn",rle=True)
+    layer(b"Cover",(10,12,54,52),(255,0,0,255),b"mul ",clipped=True)
+    layer(b"Cover",(10,12,54,52),(255,255,255,255))
+    layer(b"Shadows",(0,0,64,64),(0,0,0,10),b"lbrn")
+    layer(b"Background",(0,0,64,64),(255,255,255,255),rle=True)
+    data=struct.pack(">h",len(records))+b"".join(records)+b"".join(pixels)
+    if len(data)%2:data+=b"\0"
+    section=struct.pack(">I",len(data))+data+struct.pack(">I",0)
+    path.write_bytes(struct.pack(">4sH6sHIIHH",b"8BPS",1,b"\0"*6,3,64,64,8,3)+struct.pack(">III",0,0,len(section))+section+struct.pack(">H",0)+bytes([255])*(3*64*64))
+
 class TestManager(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.base=Path(self.tmp.name);self.root=self.base/"Books"
@@ -95,6 +123,88 @@ class TestManager(unittest.TestCase):
     def find(self,folder=None):
         folder=folder or self.a
         return next(b for b in m.scan(self.db)["books"] if unicodedata.normalize("NFC",b["path"])==unicodedata.normalize("NFC",str(folder.relative_to(self.root))))
+    def test_mockup_template_and_safe_creation(self):
+        template=self.base/"Template.psd";make_mockup_psd(template);original=template.read_bytes()
+        self.assertFalse(m.mockup_settings(self.db)["configured"])
+        config=m.import_mockup_template(self.db,str(template))
+        self.assertEqual((config["width"],config["height"]),(64,64))
+        self.assertEqual(template.read_bytes(),original)
+        spec=json.loads(m.mockup_path(self.db).read_text())
+        self.assertEqual(set(spec["layers"]),{"background","shadow","cover","highlights"})
+        cover=spec["layers"]["cover"]
+        self.assertEqual((cover["x"],cover["y"],cover["width"],cover["height"]),(12,10,40,44))
+        self.assertEqual(spec["shadowBlend"],"lbrn")
+        bad=self.base/"Invalid.psd";bad.write_bytes(b"not a PSD")
+        with self.assertRaises(m.ManagerError):m.import_mockup_template(self.db,str(bad))
+        self.assertEqual(json.loads(m.mockup_path(self.db).read_text()),spec)
+        jpg=self.b/(self.b.name+".jpg");png=self.b/(self.b.name+".png")
+        initial=jpg.read_bytes()
+        with patch.object(m,"render_mockup",side_effect=lambda template,src,out:out.write_bytes(m.extracted_png(63,64,bytes([0,0,0,255])*(63*64)))):
+            with self.assertRaises(m.ManagerError):m.create_mockup(self.db,self.b)
+        self.assertFalse(png.exists())
+        self.assertFalse(list(self.b.glob(".bookworkflow-mockup-*")))
+        output=m.extracted_png(64,64,bytes([100,100,100,255])*(64*64))
+        with patch.object(m,"render_mockup",side_effect=lambda template,src,out:out.write_bytes(output)):
+            self.assertEqual(m.create_mockup(self.db,self.b)["name"],png.name)
+            with self.assertRaises(m.ManagerError):m.create_mockup(self.db,self.b)
+        self.assertEqual(png.read_bytes(),output);self.assertEqual(jpg.read_bytes(),initial)
+        self.assertFalse(list(self.b.glob(".bookworkflow-mockup-*")))
+
+    def test_mockup_edit_preview_and_replace(self):
+        template=self.base/"Template.psd";make_mockup_psd(template);m.import_mockup_template(self.db,str(template))
+        jpg=self.b/(self.b.name+".jpg");png=self.b/(self.b.name+".png")
+        initial=jpg.read_bytes()
+        old=m.extracted_png(64,64,bytes([100,100,100,255])*(64*64));png.write_bytes(old)
+        new=m.extracted_png(64,64,bytes([110,120,130,255])*(64*64))
+        state=m.mockup_edit_state(self.db,self.b)
+        self.assertEqual(state["placement"],m.MOCKUP_PLACEMENT)
+        self.assertAlmostEqual(state["face"]["width"],40/64)
+        placement={"mode":"fit","width":95,"height":90,"x":5,"y":-4}
+        args={"token":state["token"],"placement":placement}
+        def renderer(template,src,out,params):
+            self.assertEqual(params,placement);out.write_bytes(new)
+        with patch.object(m,"render_mockup",side_effect=renderer):
+            r=m.preview_mockup_edit(self.db,self.b,args)
+            self.assertTrue(r["data"].startswith("data:image/png;base64,"))
+            self.assertEqual(png.read_bytes(),old)
+            self.assertFalse(list(self.b.glob(".bookworkflow-mockup-backup-*")))
+            m.replace_mockup(self.db,self.b,args)
+            with self.assertRaises(m.ManagerError):m.replace_mockup(self.db,self.b,args)
+        self.assertEqual(jpg.read_bytes(),initial);self.assertEqual(png.read_bytes(),new)
+        backups=list(self.b.glob(".bookworkflow-mockup-backup-*"))
+        self.assertEqual(len(backups),1);self.assertEqual(backups[0].read_bytes(),old)
+        self.assertEqual(m.mockup_edit_state(self.db,self.b)["placement"],placement)
+        state=m.mockup_edit_state(self.db,self.b)
+        args["token"]=state["token"]
+        with patch.object(m,"render_mockup",side_effect=lambda t,s,o,p:o.write_bytes(m.extracted_png(63,64,bytes([0,0,0,255])*(63*64)))):
+            with self.assertRaises(m.ManagerError):m.replace_mockup(self.db,self.b,args)
+        self.assertEqual(png.read_bytes(),new);self.assertEqual(len(list(self.b.glob(".bookworkflow-mockup-backup-*"))),1)
+        # A changed PNG after opening the editor must not be overwritten.
+        png.write_bytes(old)
+        with self.assertRaises(m.ManagerError):m.replace_mockup(self.db,self.b,args)
+        self.assertEqual(png.read_bytes(),old)
+
+    def test_mockup_placement_validation(self):
+        for k,v in (("width",49),("height",201),("x",51),("y",-51),("mode","unknown"),("width",True),("height",100.5)):
+            with self.assertRaises(m.ManagerError):m.mockup_placement(dict(m.MOCKUP_PLACEMENT,**{k:v}))
+
+    @unittest.skipUnless(os.environ.get("BWM_TEST_NATIVE_MOCKUP")=="1","Native macOS rendering test")
+    def test_native_mockup_render(self):
+        template=self.base/"Template.psd";make_mockup_psd(template)
+        m.import_mockup_template(self.db,str(template))
+        m.create_mockup(self.db,self.b)
+        png=self.b/(self.b.name+".png")
+        self.assertEqual(struct.unpack(">II",png.read_bytes()[16:24]),(64,64))
+        original=png.read_bytes()
+        state=m.mockup_edit_state(self.db,self.b)
+        args={"token":state["token"],"placement":{"mode":"fit","width":80,"height":82,"x":2,"y":-5}}
+        self.assertTrue(m.preview_mockup_edit(self.db,self.b,args)["data"].startswith("data:image/png;base64,"))
+        self.assertEqual(png.read_bytes(),original)
+        m.replace_mockup(self.db,self.b,args)
+        self.assertEqual(struct.unpack(">II",png.read_bytes()[16:24]),(64,64))
+        self.assertEqual(m.mockup_edit_state(self.db,self.b)["placement"],args["placement"])
+        self.assertEqual(next(self.b.glob(".bookworkflow-mockup-backup-*")).read_bytes(),original)
+
     def test_readiness_history_and_manual_publication(self):
         import os
         epub=self.a/(self.a.name+".epub");jpg=self.a/(self.a.name+".jpg")

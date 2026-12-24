@@ -24,12 +24,13 @@ import urllib.request
 import urllib.error
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.3.6"
+APP_VERSION = "1.3.7"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -297,6 +298,7 @@ def catalog_state(data_dir):
       CREATE TABLE IF NOT EXISTS validation_cache(path TEXT PRIMARY KEY, stamp TEXT NOT NULL, result TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS readiness_roots(root TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS readiness(root TEXT NOT NULL, book_id TEXT NOT NULL, birth TEXT NOT NULL, ready INTEGER NOT NULL, ready_at TEXT NOT NULL, estimated INTEGER NOT NULL, requirements TEXT NOT NULL, manual_at TEXT NOT NULL DEFAULT '', PRIMARY KEY(root,book_id,birth));
+      CREATE TABLE IF NOT EXISTS mockup_edits(folder_id TEXT PRIMARY KEY, stamp TEXT NOT NULL, placement TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS ignored_warnings(path TEXT PRIMARY KEY, stamp TEXT NOT NULL, issue TEXT NOT NULL);
     """)
     return db
@@ -1304,6 +1306,304 @@ def create_pdf(folder):
     return {"name":dest.name,"engine":engine}
 
 
+# Local PSD template importer: only the 8-bit RGB flat-front layer convention is
+# supported. It extracts the actual artwork-independent background, shadows,
+# cover silhouette and highlights. Smart-object artwork is never copied.
+MOCKUP_INVALID="Шаблон PSD не поддерживается. Нужны слои Background, Shadows, Cover и Highlights."
+MOCKUP_MAX=64*1024*1024
+
+def psd_take(f,n):
+    if n<0 or n>MOCKUP_MAX:raise ManagerError(MOCKUP_INVALID)
+    b=f.read(n)
+    if len(b)!=n:raise ManagerError(MOCKUP_INVALID)
+    return b
+
+def psd_unpack(f,fmt):
+    fmt=">"+fmt
+    return struct.unpack(fmt,psd_take(f,struct.calcsize(fmt)))
+
+def psd_packbits(data,width):
+    out=bytearray();i=0
+    while i<len(data):
+        n=data[i];i+=1
+        if n<=127:
+            take=n+1
+            if i+take>len(data):raise ManagerError(MOCKUP_INVALID)
+            out.extend(data[i:i+take]);i+=take
+        elif n!=128:
+            if i>=len(data):raise ManagerError(MOCKUP_INVALID)
+            out.extend(bytes([data[i]])*(257-n));i+=1
+        if len(out)>width:raise ManagerError(MOCKUP_INVALID)
+    if len(out)!=width:raise ManagerError(MOCKUP_INVALID)
+    return bytes(out)
+
+def psd_channel(blob,w,h):
+    if not (0<w<=4096 and 0<h<=4096 and w*h<=8000000):raise ManagerError(MOCKUP_INVALID)
+    f=io.BytesIO(blob);compression,=psd_unpack(f,"H")
+    if compression==0:out=psd_take(f,w*h)
+    elif compression==1:
+        sizes=psd_unpack(f,str(h)+"H")
+        out=b"".join(psd_packbits(psd_take(f,n),w) for n in sizes)
+    elif compression==2:
+        dec=zlib.decompressobj()
+        out=dec.decompress(f.read(),w*h+1)
+        if len(out)!=w*h or not dec.eof or dec.unconsumed_tail:raise ManagerError(MOCKUP_INVALID)
+    else:raise ManagerError(MOCKUP_INVALID)
+    if compression!=2 and f.read(1):raise ManagerError(MOCKUP_INVALID)
+    return out
+
+def psd_rect(box):
+    top,left,bottom,right=box
+    return left,top,right-left,bottom-top
+
+def psd_template_records(source):
+    if source.stat().st_size>MOCKUP_MAX or source.stat().st_size<26:raise ManagerError(MOCKUP_INVALID)
+    with source.open("rb") as f:
+        sig,version,reserved,channels,h,w,depth,mode=psd_unpack(f,"4sH6sHIIHH")
+        if (sig,version,depth,mode)!=(b"8BPS",1,8,3) or not (32<=w<=2048 and 32<=h<=2048 and w*h<=4000000):
+            raise ManagerError(MOCKUP_INVALID)
+        for _ in range(2):
+            size,=psd_unpack(f,"I");psd_take(f,size)
+        total,=psd_unpack(f,"I");section_end=f.tell()+total
+        length,=psd_unpack(f,"I");end=f.tell()+length
+        if not length or end>section_end or section_end>source.stat().st_size:raise ManagerError(MOCKUP_INVALID)
+        count,=psd_unpack(f,"h");count=abs(count)
+        if not 1<=count<=128:raise ManagerError(MOCKUP_INVALID)
+        layers=[]
+        for _ in range(count):
+            rect=psd_rect(psd_unpack(f,"4i"))
+            num,=psd_unpack(f,"H")
+            if num>16:raise ManagerError(MOCKUP_INVALID)
+            chans=[psd_unpack(f,"hI") for _ in range(num)]
+            sig,blend,opacity,clipping,flags,_=psd_unpack(f,"4s4sBBBB")
+            if sig!=b"8BIM":raise ManagerError(MOCKUP_INVALID)
+            extra,=psd_unpack(f,"I");stop=f.tell()+extra
+            if stop>end or extra<12:raise ManagerError(MOCKUP_INVALID)
+            masklen,=psd_unpack(f,"I")
+            if f.tell()+masklen+4>stop:raise ManagerError(MOCKUP_INVALID)
+            mask=psd_take(f,masklen)
+            n,=psd_unpack(f,"I")
+            if f.tell()+n+1>stop:raise ManagerError(MOCKUP_INVALID)
+            psd_take(f,n)
+            pos=f.tell();n,=psd_unpack(f,"B")
+            if pos+((n+4)//4)*4>stop:raise ManagerError(MOCKUP_INVALID)
+            name=psd_take(f,n).decode("mac_roman","replace")
+            f.seek(pos+((n+4)//4)*4)
+            curve=None
+            # Unicode layer name and optional RGB master curve; skip unrelated data.
+            while f.tell()+12<=stop:
+                key_sig,key,n=psd_unpack(f,"4s4sI")
+                if key_sig not in (b"8BIM",b"8B64") or f.tell()+n>stop:break
+                if key==b"luni" and n>=4 and n<=1024:
+                    raw=psd_take(f,n);chars=struct.unpack(">I",raw[:4])[0]
+                    if chars*2<=len(raw)-4:name=raw[4:4+chars*2].decode("utf-16-be","replace")
+                elif key==b"curv" and 9<=n<=4096:
+                    raw=psd_take(f,n)
+                    # Legacy Photoshop master RGB curve: output,input pairs.
+                    if raw[0]==0 and struct.unpack(">H",raw[1:3])[0]==1 and struct.unpack(">I",raw[3:7])[0]==1:
+                        ct=struct.unpack(">H",raw[7:9])[0]
+                        if 2<=ct<=32 and len(raw)>=9+4*ct:
+                            pts=[struct.unpack(">HH",raw[9+i*4:13+i*4]) for i in range(ct)]
+                            if pts[0]==(0,0) and pts[-1]==(255,255) and all(0<=v<=255 and 0<=u<=255 for v,u in pts) and all(pts[j][1]<pts[j+1][1] for j in range(ct-1)):
+                                curve=[[u,v] for v,u in pts]
+                else:f.seek(n,1)
+                if n%2:f.seek(1,1)
+            f.seek(stop)
+            layers.append({"rect":rect,"channels":chans,"name":name,"blend":blend,"opacity":opacity,"clipping":clipping,"visible":not flags&2,"mask":mask,"curve":curve})
+        for layer in layers:
+            positions={}
+            for cid,size in layer["channels"]:
+                if size<2 or f.tell()+size>end:raise ManagerError(MOCKUP_INVALID)
+                positions[cid]=(f.tell(),size);f.seek(size,1)
+            layer["positions"]=positions
+    return w,h,layers
+
+def psd_pick(layers,name,modes):
+    candidates=[l for l in layers if l["name"].strip().casefold()==name and l["visible"] and l["rect"][2]>0 and l["rect"][3]>0 and not l["clipping"] and l["blend"] in modes]
+    if len(candidates)!=1:raise ManagerError(MOCKUP_INVALID)
+    return candidates[0]
+
+def extracted_png(w,h,rgba):
+    # Lossless encoding of decoded PSD layer pixels, not a conversion of book artwork.
+    def chunk(kind,value):return struct.pack(">I",len(value))+kind+value+struct.pack(">I",zlib.crc32(kind+value)&0xffffffff)
+    row=w*4
+    data=b"".join(b"\0"+rgba[i:i+row] for i in range(0,len(rgba),row))
+    return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(data,6))+chunk(b"IEND",b"")
+
+def psd_extract_layer(f,layer,canvas,mask_only=False):
+    x,y,w,h=layer["rect"]
+    cw,ch=canvas
+    if not (0<w<=4096 and 0<h<=4096 and w*h<=8000000):raise ManagerError(MOCKUP_INVALID)
+    def plane(cid,pw=w,ph=h,default=255):
+        pos=layer["positions"].get(cid)
+        if not pos:return bytes([default])*(pw*ph)
+        f.seek(pos[0]);return psd_channel(psd_take(f,pos[1]),pw,ph)
+    alpha=plane(-1)
+    mask=layer["mask"]
+    if mask:
+        if len(mask)<18:raise ManagerError(MOCKUP_INVALID)
+        mx,my,mw,mh=psd_rect(struct.unpack(">4i",mask[:16]))
+        if not mask[17]&2 and -2 in layer["positions"]:
+            if (mx,my,mw,mh)!=(x,y,w,h):raise ManagerError(MOCKUP_INVALID)
+            alpha=bytes((a*b+127)//255 for a,b in zip(alpha,plane(-2,mw,mh)))
+    if layer["opacity"]!=255:alpha=bytes((a*layer["opacity"]+127)//255 for a in alpha)
+    if mask_only:rgb=[bytes([255])*(w*h)]*3
+    else:
+        if not all(k in layer["positions"] for k in (0,1,2)):raise ManagerError(MOCKUP_INVALID)
+        rgb=[plane(k) for k in (0,1,2)]
+    # Crop to the 800x800 document (layers may extend beyond its edges).
+    l,t,r,b=max(0,x),max(0,y),min(cw,x+w),min(ch,y+h)
+    if r<=l or b<=t:raise ManagerError(MOCKUP_INVALID)
+    nw,nh=r-l,b-t;rgba=bytearray(nw*nh*4)
+    for j in range(nh):
+        i=(t-y+j)*w+l-x;off=j*nw*4
+        for channel,pixels in enumerate(rgb+[alpha]):
+            rgba[off+channel:off+nw*4:4]=pixels[i:i+nw]
+    return {"x":l,"y":t,"width":nw,"height":nh,"png":base64.b64encode(extracted_png(nw,nh,rgba)).decode("ascii")}
+
+def parse_mockup_psd(source):
+    try:
+        w,h,layers=psd_template_records(source)
+        chosen={
+          "background":psd_pick(layers,"background",(b"norm",)),
+          "shadow":psd_pick(layers,"shadows",(b"norm",b"mul ",b"lbrn")),
+          "cover":psd_pick(layers,"cover",(b"norm",)),
+          "highlights":psd_pick(layers,"highlights",(b"norm",b"scrn"))}
+        # Refuse a clipped/off-canvas cover: the intended front must be a flat,
+        # fully visible rectangle; no perspective warp is attempted.
+        x,y,bw,bh=chosen["cover"]["rect"]
+        if not (x>=0 and y>=0 and bw>=32 and bh>=32 and x+bw<=w and y+bh<=h):raise ManagerError(MOCKUP_INVALID)
+        with source.open("rb") as f:
+            result={key:psd_extract_layer(f,layer,(w,h),key=="cover") for key,layer in chosen.items()}
+        contrast=next((l["curve"] for l in layers if l["visible"] and l["name"].strip().casefold()=="contrast" and l["curve"]),None)
+        return {"version":1,"name":source.name,"width":w,"height":h,"layers":result,"contrast":contrast,
+                "shadowBlend":chosen["shadow"]["blend"].decode("ascii").strip(),"highlightBlend":chosen["highlights"]["blend"].decode("ascii").strip()}
+    except (OSError,ValueError,struct.error,zlib.error,OverflowError) as e:
+        raise ManagerError(MOCKUP_INVALID) from e
+
+def mockup_path(db):
+    return Path(db.execute("PRAGMA database_list").fetchone()[2]).parent/"mockup-template.json"
+
+def mockup_settings(db):
+    name=get_setting(db,"mockup_name")
+    return {"configured":bool(name and mockup_path(db).is_file()),"name":name,
+            "width":int(get_setting(db,"mockup_width","0")),"height":int(get_setting(db,"mockup_height","0"))}
+
+def import_mockup_template(db,source):
+    p=Path(source).expanduser()
+    if p.suffix.lower()!=".psd" or not is_regular(p):raise ManagerError(MOCKUP_INVALID)
+    # Only save the artwork-independent extracted layers, not the original PSD.
+    spec=parse_mockup_psd(p)
+    target=mockup_path(db)
+    fd,tmp=tempfile.mkstemp(prefix=".mockup-",dir=str(target.parent))
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:
+            json.dump(spec,f,ensure_ascii=False,separators=(",",":"));f.flush();os.fsync(f.fileno())
+        if os.stat(tmp).st_size>32*1024*1024:raise ManagerError(MOCKUP_INVALID)
+        os.replace(tmp,target)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+    with db:
+        for k in ("name","width","height"):put_setting(db,"mockup_"+k,spec[k])
+    return mockup_settings(db)
+
+MOCKUP_PLACEMENT={"mode":"stretch","width":100,"height":100,"x":0,"y":0}
+
+def mockup_placement(value=None):
+    if value is None:return dict(MOCKUP_PLACEMENT)
+    if not isinstance(value,dict) or set(value)!=set(MOCKUP_PLACEMENT) or value["mode"] not in ("stretch","fit"):
+        raise ManagerError("Некорректные параметры мокапа.")
+    for key,lo,hi in (("width",50,200),("height",50,200),("x",-50,50),("y",-50,50)):
+        if type(value[key]) is not int or not lo<=value[key]<=hi:
+            raise ManagerError("Некорректные параметры мокапа.")
+    return dict(value)
+
+def render_mockup(template,src,output,placement=None):
+    renderer=os.environ.get("BWM_PDF_VALIDATOR")
+    if not renderer:raise ManagerError("Не удалось создать мокап. Исходная обложка сохранена.")
+    args=[renderer,"--render-mockup",str(template),str(src),str(output)]
+    if placement is not None:args.append(json.dumps(mockup_placement(placement),separators=(",",":")))
+    try:subprocess.run(args,check=True,timeout=90,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    except (OSError,subprocess.SubprocessError):raise ManagerError("Не удалось создать мокап. Исходная обложка сохранена.")
+
+def mockup_snapshot(db,folder,existing):
+    config=mockup_settings(db);template=mockup_path(db)
+    if not config["configured"]:raise ManagerError("Сначала выберите шаблон мокапа.")
+    jpg=actual_matches(folder,"jpg");png=actual_matches(folder,"png")
+    if len(jpg)!=1 or not is_regular(jpg[0]) or not jpg[0].stat().st_size or locked(folder):
+        raise ManagerError("Мокап уже существует или обложку нужно проверить.")
+    if existing and (len(png)!=1 or not is_regular(png[0])) or not existing and png:
+        raise ManagerError("Мокап уже существует или обложку нужно проверить.")
+    src=jpg[0]
+    if src.stat().st_size>30*1024*1024 or inspect_file(src,src.stat().st_size)["issue"]:
+        raise ManagerError("Мокап уже существует или обложку нужно проверить.")
+    dest=png[0] if existing else folder/(folder.name+".png")
+    st=folder.stat();folder_id=":".join(map(str,(st.st_dev,st.st_ino,getattr(st,"st_birthtime",""))))
+    token=hashlib.sha256(json.dumps([folder_id,src.name,file_stamp(src),dest.name,file_stamp(dest) if existing else None,file_stamp(template),config["width"],config["height"]],ensure_ascii=False).encode()).hexdigest()
+    return {"config":config,"template":template,"src":src,"dest":dest,"token":token,"id":folder_id}
+
+def verify_mockup_output(staged,config):
+    if not is_regular(staged) or not staged.stat().st_size or staged.stat().st_size>30*1024*1024 or inspect_file(staged,staged.stat().st_size)["issue"]:
+        raise ManagerError("Не удалось проверить созданный PNG.")
+    with staged.open("rb") as f:header=f.read(24)
+    if len(header)!=24 or struct.unpack(">II",header[16:24])!=(config["width"],config["height"]):
+        raise ManagerError("Не удалось проверить созданный PNG.")
+
+def require_mockup_token(db,folder,existing,token):
+    state=mockup_snapshot(db,folder,existing)
+    if token!=state["token"]:raise ManagerError("Файл уже существует или изменился.")
+    return state
+
+def mockup_edit_state(db,folder):
+    state=mockup_snapshot(db,folder,True)
+    template=json.loads(state["template"].read_text(encoding="utf-8"))
+    rect=template["layers"]["cover"]
+    face={key:rect[key]/(template["width"] if key in ("x","width") else template["height"]) for key in ("x","y","width","height")}
+    row=db.execute("SELECT placement FROM mockup_edits WHERE folder_id=? AND stamp=?",(state["id"],state["token"])).fetchone()
+    return {"token":state["token"],"placement":mockup_placement(json.loads(row[0]) if row else None),
+            "face":face,"width":template["width"],"height":template["height"]}
+
+def preview_mockup_edit(db,folder,args):
+    state=require_mockup_token(db,folder,True,args.get("token"));placement=mockup_placement(args.get("placement"))
+    with tempfile.TemporaryDirectory(prefix="bwm-mockup-preview-") as tmp:
+        staged=Path(tmp)/"preview.png"
+        render_mockup(state["template"],state["src"],staged,placement)
+        verify_mockup_output(staged,state["config"])
+        require_mockup_token(db,folder,True,state["token"])
+        return {"data":thumb(staged,800)}
+
+def replace_mockup(db,folder,args):
+    state=require_mockup_token(db,folder,True,args.get("token"));placement=mockup_placement(args.get("placement"))
+    with tempfile.TemporaryDirectory(prefix=".bookworkflow-mockup-",dir=str(folder)) as tmp:
+        staged=Path(tmp)/"book.png"
+        render_mockup(state["template"],state["src"],staged,placement)
+        verify_mockup_output(staged,state["config"])
+        require_mockup_token(db,folder,True,state["token"])
+        dest=state["dest"]
+        backup=folder/(".bookworkflow-mockup-backup-"+os.urandom(8).hex()+".png")
+        # Preserve the previous PNG before moving the rendered replacement into place.
+        # Never overwrite a filename inserted by another process.
+        rename_exclusive(dest,backup)
+        try:
+            rename_exclusive(staged,dest)
+        except Exception:
+            if not dest.exists() and not dest.is_symlink():rename_exclusive(backup,dest)
+            raise
+    new_state=mockup_snapshot(db,folder,True)
+    with db:db.execute("INSERT INTO mockup_edits(folder_id,stamp,placement) VALUES(?,?,?) ON CONFLICT(folder_id) DO UPDATE SET stamp=excluded.stamp,placement=excluded.placement",(new_state["id"],new_state["token"],json.dumps(placement)))
+    return {"name":dest.name}
+
+def create_mockup(db,folder):
+    state=mockup_snapshot(db,folder,False)
+    with tempfile.TemporaryDirectory(prefix=".bookworkflow-mockup-",dir=str(folder)) as tmp:
+        staged=Path(tmp)/"book.png"
+        render_mockup(state["template"],state["src"],staged)
+        verify_mockup_output(staged,state["config"])
+        require_mockup_token(db,folder,False,state["token"])
+        rename_exclusive(staged,state["dest"])
+    return {"name":state["dest"].name}
+
+
 def site_origin(value):
     p=urllib.parse.urlparse(str(value).strip().rstrip("/"))
     if p.scheme!="https" or not p.hostname or p.username or p.password or p.port or p.path or p.query or p.fragment or not re.fullmatch(r"[a-zA-Z0-9.-]+",p.hostname):
@@ -1609,6 +1909,8 @@ def sync_progress(payload):
 def dispatch(db,a):
     load_formats(db)
     action=a.get("action")
+    if action=="mockup_settings":return mockup_settings(db)
+    if action=="import_mockup_template":return import_mockup_template(db,a.get("source",""))
     if action=="required_formats":
         put_setting(db,"required_formats",json.dumps(validate_formats(a.get("formats"))));db.commit();return {}
     if action=="disconnect_site":
@@ -1719,6 +2021,12 @@ def dispatch(db,a):
     if action=="rename":
         parent=category_folder(root,a.get("language"),a.get("category"),create=True) if "language" in a else folder.parent
         return {"path":rename_logged(db,root,folder,a.get("title"),a.get("author"),parent)}
+    if action=="mockup_edit_state":return mockup_edit_state(db,folder)
+    if action=="preview_mockup_edit":return preview_mockup_edit(db,folder,a)
+    if action=="replace_mockup":
+        result=replace_mockup(db,folder,a);journal(db,"edit-mockup",a["path"]);return result
+    if action=="create_mockup":
+        result=create_mockup(db,folder);journal(db,"create-mockup",a["path"]);return result
     if action=="create_pdf":
         result=create_pdf(folder);journal(db,"create-pdf",a["path"]);return result
     if action=="convert_word":

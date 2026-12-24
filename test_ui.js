@@ -3,7 +3,7 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 let src=fs.readFileSync(fs.existsSync(path.resolve(__dirname,"../Source/index.html"))?path.resolve(__dirname,"../Source/index.html"):path.resolve(__dirname,"index.html"),"utf8").match(/<script>([\s\S]+)<\/script>/)[1];
 const mark='$("choose-root").onclick=chooseRoot;';
 assert(src.includes(mark));
-src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed};return;'+mark);
+src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed,canMakeMockup,canEditMockup};return;'+mark);
 const ctx={window:{},document:{getElementById:()=>({})}};vm.createContext(ctx);vm.runInContext(src,ctx);const c=ctx.logic;
 const types=["pdf","docx","epub","jpg","png","txt"];
 function b(title,author,language,category,p,online,priority){return {title,author,language,category,present:p,online:{status:online},priority,modified:0,files:Object.fromEntries(types.map((k,i)=>[k,i<p?{size:100}:null]))};}
@@ -69,3 +69,17 @@ assert.equal(c.getResults([completedOld,manual],{...opts,filter:"manual-publishe
 assert.equal(c.getResults([{...completedOld,online:{status:"published"}}],{...opts,filter:"publication-queue"}).length,0);
 assert.equal(c.canEmbed({files:{epub:{size:5},jpg:{size:5}},alternatives:{epub:["book.epub"],jpg:["book.jpg"]},epubCheck:{cover:true}}),true);
 console.log("PASS: title/author-only search, recent readiness, publication queue and cover replacement.");
+
+const missingMockup={files:{jpg:{size:123},png:null},alternatives:{jpg:["book.jpg"],png:[]}};
+assert.equal(c.canMakeMockup(missingMockup),true);
+assert.equal(c.canMakeMockup({...missingMockup,alternatives:{jpg:["a.jpg","b.jpg"],png:[]}}),false);
+assert.equal(c.canMakeMockup({...missingMockup,alternatives:{jpg:["a.jpg"],png:["empty.png"]}}),false);
+assert.equal(c.canMakeMockup({...missingMockup,files:{jpg:{size:123,issue:"Invalid"},png:null}}),false);
+console.log("PASS: safe mockup creation availability.");
+
+const editMockup={files:{jpg:{size:123},png:{size:100}},alternatives:{jpg:["book.jpg"],png:["book.png"]}};
+assert.equal(c.canEditMockup(editMockup),true);
+assert.equal(c.canEditMockup(missingMockup),false);
+assert.equal(c.canEditMockup({...editMockup,alternatives:{jpg:["a.jpg"],png:["a.png","b.png"]}}),false);
+assert.equal(c.canEditMockup({...editMockup,files:{jpg:{size:0},png:{size:100}}}),false);
+console.log("PASS: manual mockup editing only for an unambiguous JPG and PNG.");

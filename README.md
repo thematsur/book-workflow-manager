@@ -4,7 +4,7 @@
 
 A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
 
-**Version 1.3.6** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+**Version 1.3.7** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
 
 ## Install (once)
 
@@ -129,3 +129,8 @@ Backend and JavaScript tests use local fixtures and simulated API replies only. 
 
 - Word-to-PDF conversion now uses a private temporary directory in Word's existing sandbox cache for the Word input and output. This avoids exposing a new library path to Word on each conversion. Converted output is copied back to a temporary location on the target volume, validated and moved without overwriting any existing PDF. The working files are cleaned up, including after a failed conversion.
 - On macOS 14 or newer, macOS may ask for access to Word's app data; allow this if you want to use conversion. Existing automation permissions still apply. If the Word container is not present, start Word once first. No security settings are changed. Native Word behavior must still be tested on a Mac.
+
+## What is new in 1.3.7
+
+- Restored the Create PDF action in the missing PDF row of the book card.
+- Create a PNG website mockup from a JPG cover directly in the book card or from the selected books’ context menu. Import a compatible 8-bit RGB PSD once via Settings → Mockup template. The template must contain separate named Background, Shadows, Cover and Highlights layers with a flat front cover; complex PSD effects are not reproduced. The cover is stretched to the template dimensions. The extracted layers stay local. Automatic creation never overwrites existing PNGs. For manual edits, select Edit mockup in the PNG row; the editor previews the real composition, lets you stretch width and height, fit the full cover without cropping, drag or offset its placement, and reset to automatic sizing. Save replaces the current PNG only after checking its revision and retains the previous PNG as a hidden backup. Source JPGs are never changed.
