@@ -3,7 +3,7 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 let src=fs.readFileSync(fs.existsSync(path.resolve(__dirname,"../Source/index.html"))?path.resolve(__dirname,"../Source/index.html"):path.resolve(__dirname,"index.html"),"utf8").match(/<script>([\s\S]+)<\/script>/)[1];
 const mark='$("choose-root").onclick=chooseRoot;';
 assert(src.includes(mark));
-src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions};return;'+mark);
+src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF};return;'+mark);
 const ctx={window:{},document:{getElementById:()=>({})}};vm.createContext(ctx);vm.runInContext(src,ctx);const c=ctx.logic;
 const types=["pdf","docx","epub","jpg","png","txt"];
 function b(title,author,language,category,p,online,priority){return {title,author,language,category,present:p,online:{status:online},priority,modified:0,files:Object.fromEntries(types.map((k,i)=>[k,i<p?{size:100}:null]))};}
@@ -48,3 +48,11 @@ const authRows=c.authorRows([{author:"Мухаммед Хусейн",language:"�
 assert.equal(authRows.length,1);assert.equal(authRows[0].count,2);
 assert.equal(c.authorSuggestions("Совсем другой вариант","Русский",authRows,[{language:"Русский",alias:"Совсем другой вариант",canonical:"Мухаммед Хусейн"}])[0].name,"Мухаммед Хусейн");
 console.log("PASS: author similarity, grouping, aliases and language isolation.");
+
+const missingPDF={files:{pdf:null,docx:{size:123,actualFormat:"docx"}},alternatives:{pdf:[],docx:["book.docx"]}};
+assert.equal(c.canMakePDF(missingPDF),true);
+assert.equal(c.canMakePDF({...missingPDF,alternatives:{pdf:["empty.pdf"],docx:["book.docx"]}}),false);
+assert.equal(c.canMakePDF({...missingPDF,alternatives:{pdf:[],docx:["a.doc","b.docx"]}}),false);
+assert.equal(c.canMakePDF({...missingPDF,files:{pdf:null,docx:{size:123,actualFormat:"rtf"}}}),false);
+assert.equal(c.canMakePDF({...missingPDF,files:{pdf:null,docx:{size:123,actualFormat:"doc"}}}),true);
+console.log("PASS: PDF creation availability.");

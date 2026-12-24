@@ -95,6 +95,82 @@ class TestManager(unittest.TestCase):
     def find(self,folder=None):
         folder=folder or self.a
         return next(b for b in m.scan(self.db)["books"] if unicodedata.normalize("NFC",b["path"])==unicodedata.normalize("NFC",str(folder.relative_to(self.root))))
+    def test_safe_batch_auto_fix_and_backup(self):
+        rel=str(self.a.relative_to(self.root));doc=self.a/(self.a.name+".docx");original=doc.read_bytes()
+        doc.rename(self.a/"wrong.doc")
+        epub=self.a/(self.a.name+".epub");original_epub=epub.read_bytes()
+        plan=m.dispatch(self.db,{"action":"auto_fix_plan","paths":[rel],"code":"all"})
+        self.assertEqual((plan["names"],plan["extensions"],plan["covers"]),(1,1,1))
+        self.assertTrue((self.a/"wrong.doc").exists());self.assertEqual(epub.read_bytes(),original_epub)
+        done=m.dispatch(self.db,{"action":"auto_fix_apply","jobs":plan["jobs"],"code":"all"})
+        self.assertEqual(done,{"count":3,"failures":[]})
+        self.assertEqual(doc.read_bytes(),original)
+        self.assertTrue(m.epub_info(epub)["cover"])
+        self.assertEqual(next(self.a.glob(".bookworkflow-cover-*.epub")).read_bytes(),original_epub)
+        self.assertEqual(m.dispatch(self.db,{"action":"auto_fix_plan","paths":[rel],"code":"all"})["jobs"],[])
+    def test_safe_batch_skips_stale_ambiguous_and_locked(self):
+        rel=str(self.a.relative_to(self.root));doc=self.a/(self.a.name+".docx")
+        doc.rename(self.a/"wrong.docx")
+        plan=m.dispatch(self.db,{"action":"auto_fix_plan","paths":[rel],"code":"name"})
+        self.assertEqual(plan["names"],1)
+        make_docx(self.a/"second.docx")
+        done=m.dispatch(self.db,{"action":"auto_fix_apply","jobs":plan["jobs"],"code":"name"})
+        self.assertEqual(done["count"],0);self.assertTrue(done["failures"])
+        self.assertTrue((self.a/"wrong.docx").exists());self.assertTrue((self.a/"second.docx").exists())
+        self.assertEqual(m.dispatch(self.db,{"action":"auto_fix_plan","paths":[rel],"code":"name"})["jobs"],[])
+        (self.a/"second.docx").unlink();(self.a/"~$lock.docx").write_bytes(b"lock")
+        self.assertEqual(m.dispatch(self.db,{"action":"auto_fix_plan","paths":[rel],"code":"all"})["jobs"],[])
+    def test_safe_cover_skips_signed_or_ambiguous(self):
+        rel=str(self.a.relative_to(self.root));epub=self.a/(self.a.name+".epub")
+        make_epub(epub,signed=True)
+        self.assertEqual(m.dispatch(self.db,{"action":"auto_fix_plan","paths":[rel],"code":"cover"})["jobs"],[])
+        make_epub(epub,cover=True)
+        self.assertEqual(m.dispatch(self.db,{"action":"auto_fix_plan","paths":[rel],"code":"cover"})["jobs"],[])
+    def test_create_pdf_preserves_word_and_existing_pdf(self):
+        pdf=self.a/(self.a.name+".pdf");pdf.unlink();doc=self.a/(self.a.name+".docx");before=doc.read_bytes()
+        def fake_conversion(staged,out,work):
+            self.assertEqual(staged.suffix,".docx");self.assertEqual(staged.read_bytes(),before)
+            make_pdf(out);return "Word"
+        # The converter and native PDFKit executable are unavailable when running tests on Linux.
+        with patch.object(m,"run_word_pdf",side_effect=fake_conversion), patch.object(m,"verify_created_pdf") as validator:
+            result=m.dispatch(self.db,{"action":"create_pdf","path":str(self.a.relative_to(self.root))})
+            self.assertEqual(result["engine"],"Word");validator.assert_called_once()
+        self.assertEqual(doc.read_bytes(),before);self.assertTrue(pdf.exists())
+        with self.assertRaises(m.ManagerError):m.create_pdf(self.a)
+        self.assertEqual(doc.read_bytes(),before)
+    def test_create_pdf_legacy_doc_and_race(self):
+        pdf=self.a/(self.a.name+".pdf");pdf.unlink();doc=self.a/(self.a.name+".docx")
+        make_cfb(doc);before=doc.read_bytes()
+        def fake_conversion(staged,out,work):
+            self.assertEqual(staged.suffix,".doc");self.assertEqual(staged.read_bytes(),before)
+            make_pdf(out);pdf.write_bytes(b"existing");return "Word"
+        with patch.object(m,"run_word_pdf",side_effect=fake_conversion),patch.object(m,"verify_created_pdf"):
+            with self.assertRaises(m.ManagerError):m.create_pdf(self.a)
+        self.assertEqual(pdf.read_bytes(),b"existing");self.assertEqual(doc.read_bytes(),before)
+    def test_create_pdf_legacy_doc_success(self):
+        pdf=self.a/(self.a.name+".pdf");pdf.unlink();doc=self.a/(self.a.name+".docx");doc.unlink()
+        doc=self.a/(self.a.name+".doc");make_cfb(doc);before=doc.read_bytes()
+        def fake_conversion(staged,out,work):
+            self.assertEqual(staged.suffix,".doc");make_pdf(out);return "Word"
+        with patch.object(m,"run_word_pdf",side_effect=fake_conversion),patch.object(m,"verify_created_pdf"):
+            m.create_pdf(self.a)
+        self.assertTrue(pdf.exists());self.assertEqual(doc.read_bytes(),before)
+    def test_create_pdf_failed_or_invalid(self):
+        pdf=self.a/(self.a.name+".pdf");pdf.unlink();doc=self.a/(self.a.name+".docx");before=doc.read_bytes()
+        def fake_conversion(staged,out,work):
+            out.write_bytes(b"invalid");return "Word"
+        with patch.object(m,"run_word_pdf",side_effect=fake_conversion):
+            with self.assertRaises(m.ManagerError):m.create_pdf(self.a)
+        self.assertFalse(pdf.exists());self.assertEqual(doc.read_bytes(),before)
+        (self.a/"another.docx").write_bytes(before)
+        with self.assertRaises(m.ManagerError):m.create_pdf(self.a)
+    def test_create_pdf_rejects_untrusted_links_and_locked_source(self):
+        pdf=self.a/(self.a.name+".pdf");pdf.unlink();doc=self.a/(self.a.name+".docx")
+        with zipfile.ZipFile(doc,"a") as z:
+            z.writestr("word/_rels/document.xml.rels",'<Relationships><Relationship TargetMode="External" Type="image" Target="missing.png"/></Relationships>')
+        with self.assertRaises(m.ManagerError):m.create_pdf(self.a)
+        make_docx(doc);(self.a/"~$file.docx").write_bytes(b"lock")
+        with self.assertRaises(m.ManagerError):m.create_pdf(self.a)
     def test_scan_and_progress(self):
         s=m.scan(self.db)
         self.assertEqual(len(s["languages"]),4);self.assertEqual(len(s["books"]),2)

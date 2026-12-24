@@ -486,6 +486,39 @@ PNG, PDF, DOCX и EPUB будут отправлены на сайт. Запис
 Несколько файлов получат одинаковое название.|Multiple files would have the same name.|Bir neçə fayl eyni adı alacaq.|Birden çok dosya aynı adı alacak.
 Список авторов изменился. Обновите каталог.|The author list changed. Refresh the catalog.|Müəllif siyahısı dəyişdi. Kataloqu yeniləyin.|Yazar listesi değişti. Kataloğu yenileyin.
 Переименование не завершено:|Rename did not finish:|Ad dəyişdirilməsi tamamlanmadı:|Yeniden adlandırma tamamlanmadı:
+Автоисправление|Automatic fixes|Avtomatik düzəliş|Otomatik düzeltme
+Создать PDF из Word|Create PDF from Word|Word sənədindən PDF yarat|Word belgesinden PDF oluştur
+Создать недостающие PDF|Create missing PDFs|Çatışmayan PDF fayllarını yarat|Eksik PDF dosyalarını oluştur
+Создать PDF|Create PDF|PDF yarat|PDF oluştur
+Создание PDF|Creating PDF|PDF yaradılır|PDF oluşturma
+PDF создан. Проверьте оформление.|PDF created. Check the formatting.|PDF yaradıldı. Tərtibatı yoxlayın.|PDF oluşturuldu. Biçimlendirmeyi kontrol edin.
+PDF уже существует. Он не будет заменён.|PDF already exists. It will not be replaced.|PDF artıq mövcuddur. Əvəz edilməyəcək.|PDF zaten var. Değiştirilmeyecek.
+Нужен один исходный DOC или DOCX.|Exactly one source DOC or DOCX is required.|Bir mənbə DOC və ya DOCX faylı lazımdır.|Tek bir kaynak DOC veya DOCX gerekli.
+Закройте документ Word перед преобразованием.|Close the Word document before conversion.|Çevirmədən əvvəl Word sənədini bağlayın.|Dönüştürmeden önce Word belgesini kapatın.
+Проверьте документ Word вручную.|Check the Word document manually.|Word sənədini əl ilə yoxlayın.|Word belgesini elle kontrol edin.
+Документ содержит внешние ссылки на файлы. Сохраните PDF в Word вручную.|The document contains external file links. Save the PDF in Word manually.|Sənəddə xarici fayl keçidləri var. PDF-i Word-də əl ilə saxlayın.|Belge dış dosya bağlantıları içeriyor. PDF dosyasını Word içinde elle kaydedin.
+Не удалось проверить созданный PDF.|Could not validate the created PDF.|Yaradılmış PDF yoxlanıla bilmədi.|Oluşturulan PDF doğrulanamadı.
+Не удалось создать PDF. Проверьте Word и разрешение автоматизации macOS. Исходник сохранён.|Could not create PDF. Check Word and macOS automation permission. The original is preserved.|PDF yaradıla bilmədi. Word proqramını və macOS avtomatlaşdırma icazəsini yoxlayın. Mənbə fayl saxlanılıb.|PDF oluşturulamadı. Word programını ve macOS otomasyon iznini kontrol edin. Kaynak dosya korundu.
+Файл уже существует или изменился.|The file already exists or has changed.|Fayl artıq mövcuddur və ya dəyişib.|Dosya zaten var veya değişmiş.
+Файлы изменились после проверки. Повторите проверку.|Files changed after the check. Run the check again.|Yoxlamadan sonra fayllar dəyişib. Yoxlamanı təkrarlayın.|Dosyalar kontrolden sonra değişti. Kontrolü tekrarlayın.
+Обложку нужно проверить вручную.|The cover needs manual review.|Üz qabığını əl ilə yoxlamaq lazımdır.|Kapak elle kontrol edilmeli.
+Нет книг с отсутствующим PDF и одним DOC / DOCX|No books with a missing PDF and exactly one DOC / DOCX|PDF olmayan və bir DOC / DOCX faylı olan kitab yoxdur|PDF eksik ve tek DOC / DOCX olan kitap yok
+Книг для преобразования:|Books to convert:|Çevriləcək kitablar:|Dönüştürülecek kitaplar:
+Microsoft Word (или LibreOffice, если Word не установлен). Исходники и существующие PDF не изменяются. Проверьте оформление созданных файлов.|Microsoft Word (or LibreOffice if Word is not installed). Originals and existing PDFs are unchanged. Check the formatting of the created files.|Microsoft Word (Word quraşdırılmayıbsa, LibreOffice). Mənbə və mövcud PDF faylları dəyişmir. Yaradılan faylların tərtibatını yoxlayın.|Microsoft Word (Word kurulu değilse LibreOffice). Kaynak ve mevcut PDF dosyaları değişmez. Oluşturulan dosyaların biçimlendirmesini kontrol edin.
+Поиск безопасных исправлений…|Finding safe fixes…|Təhlükəsiz düzəlişlər axtarılır…|Güvenli düzeltmeler aranıyor…
+Остановить|Stop|Dayandır|Durdur
+Проверено книг:|Books checked:|Yoxlanılan kitablar:|Kontrol edilen kitaplar:
+Нет безопасных автоматических исправлений|No safe automatic fixes available|Təhlükəsiz avtomatik düzəliş yoxdur|Güvenli otomatik düzeltme yok
+Названия файлов:|File names:|Fayl adları:|Dosya adları:
+Расширения Word:|Word extensions:|Word uzantıları:|Word uzantıları:
+Обложки EPUB:|EPUB covers:|EPUB üz qabıqları:|EPUB kapakları:
+Исправляются только однозначные случаи. Для EPUB сохраняется резервная копия. Остальные замечания остаются для ручной проверки.|Only unambiguous issues are fixed. EPUB files are backed up. Other warnings remain for manual review.|Yalnız birmənalı hallar düzəldilir. EPUB üçün ehtiyat nüsxə saxlanılır. Digər qeydlər əl ilə yoxlanılmalıdır.|Yalnızca kesin durumlar düzeltilir. EPUB yedeklenir. Diğer uyarılar elle kontrol için kalır.
+Обработка книг:|Processing books:|Kitablar emal olunur:|Kitaplar işleniyor:
+Исправлено замечаний:|Warnings fixed:|Düzəldilən qeydlər:|Düzeltilen uyarılar:
+Обработано книг:|Books processed:|Emal edilən kitablar:|İşlenen kitaplar:
+Без автоматических исправлений:|Without automatic fixes:|Avtomatik düzəlişsiz:|Otomatik düzeltme olmayanlar:
+Не удалось исправить:|Could not fix:|Düzəldilə bilmədi:|Düzeltilemedi:
+Оставшиеся замечания доступны в разделе «Требуют проверки».|Remaining warnings are listed under Needs review.|Qalan qeydlər Yoxlama tələb edənlər bölməsindədir.|Kalan uyarılar Kontrol gerekli bölümündedir.
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

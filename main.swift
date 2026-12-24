@@ -116,6 +116,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         command(catalog,"Добавить язык или категорию","hierarchy")
         command(catalog,"Синхронизировать","sync")
         command(catalog,"Действия с книгами","bulk")
+        command(catalog,"Автоисправление","auto-fix")
+        command(catalog,"Создать недостающие PDF","create-pdfs")
         command(catalog,"История изменений","history")
         command(catalog,"Статистика файлов","file-stats")
         command(catalog,"Авторы","authors")
@@ -182,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         process.arguments = ["-B", script.path, dataURL.path]
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONIOENCODING"] = "UTF-8"
+        environment["BWM_PDF_VALIDATOR"] = Bundle.main.executablePath
         process.environment = environment
         let input = Pipe(), output = Pipe()
         process.standardInput = input
@@ -345,6 +348,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         default: dispatchBackend(id,body)
         }
     }
+}
+// Non-GUI mode for validating an exported PDF before it enters the library.
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--validate-pdf" {
+    if let pdf = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[2])),
+       !pdf.isLocked, pdf.pageCount > 0, pdf.page(at: 0) != nil, pdf.page(at: pdf.pageCount - 1) != nil {
+        exit(0)
+    }
+    exit(1)
 }
 let delegate = AppDelegate()
 let app = NSApplication.shared

@@ -29,7 +29,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -963,6 +963,254 @@ end run"""
             raise
     return True
 
+def filename_key(name):
+    return unicodedata.normalize("NFC",name).casefold()
+
+def actual_matches(folder,kind):
+    # Hidden work files are excluded; symlinks or non-regular entries still block an automatic operation.
+    return [p for p in folder.iterdir() if not p.name.startswith(".") and not temporary_name(p.name)
+            and p.suffix.lower() in BASE_FORMATS[kind]]
+
+def is_regular(p):
+    return not p.is_symlink() and p.is_file()
+
+def locked(folder):
+    return any(temporary_name(p.name) for p in folder.iterdir())
+
+def target_conflict(src,dst):
+    return any(p != src and filename_key(p.name)==filename_key(dst.name) for p in dst.parent.iterdir())
+
+def rename_exclusive(src,dst):
+    """Never overwrite a concurrent destination. macOS supports an exclusive rename."""
+    if sys.platform=="darwin":
+        import ctypes
+        libc=ctypes.CDLL(None,use_errno=True)
+        func=libc.renamex_np
+        func.argtypes=[ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint]
+        func.restype=ctypes.c_int
+        if func(os.fsencode(src),os.fsencode(dst),4)!=0:
+            err=ctypes.get_errno()
+            raise OSError(err,os.strerror(err),str(dst))
+    else:
+        # Same-volume regular files only; link fails atomically if destination exists.
+        os.link(src,dst)
+        try: src.unlink()
+        except OSError:
+            dst.unlink()
+            raise
+
+def safe_auto_rename(src,dst):
+    if src==dst or same_name(src.name,dst.name):return
+    if not is_regular(src) or target_conflict(src,dst):raise ManagerError("Файл уже существует или изменился.")
+    if dst.exists():
+        if not src.samefile(dst):raise ManagerError("Файл уже существует или изменился.")
+        # Case-only rename on a case-insensitive volume.
+        tmp=src.with_name(".bookworkflow-rename-"+os.urandom(8).hex())
+        rename_exclusive(src,tmp)
+        try:rename_exclusive(tmp,dst)
+        except Exception:
+            rename_exclusive(tmp,src)
+            raise
+    else:rename_exclusive(src,dst)
+
+def safe_cover_candidate(epub,jpg):
+    if not is_regular(epub) or not is_regular(jpg) or jpg.stat().st_size>30*1024*1024:return False
+    # A silent, automatic insertion must not replace any existing or ambiguous cover.
+    if inspect_file(jpg,jpg.stat().st_size)["issue"]:return False
+    with jpg.open("rb") as f:
+        if jpg.stat().st_size<4:return False
+        f.seek(-2,os.SEEK_END)
+        if f.read()!=b"\xff\xd9":return False
+    try:
+        with zipfile.ZipFile(epub) as z:
+            names=z.namelist()
+            if any(n.lower() in ("meta-inf/signatures.xml","meta-inf/encryption.xml") for n in names) or any(x.flag_bits&1 for x in z.infolist()):return False
+            opf,package,metadata,manifest,spine=epub_package(z)
+            if not package.get("version","").startswith(("2","3")) or current_cover(metadata,manifest) is not None:return False
+            # A reference or a resource already suggesting a cover is for manual review.
+            guide=package.find(xml_q("guide"))
+            if guide is not None and any("cover" in x.get("type","").lower() for x in guide):return False
+            if any("cover" in (x.get("id","")+" "+x.get("href","")).lower() or x.get("media-type","").startswith("image/") for x in manifest):return False
+            # If an unmarked cover might already be present, leave it for manual review.
+            first=next((x.get("idref") for x in spine if x.get("linear","yes")!="no"),None)
+            item=next((x for x in manifest if x.get("id")==first),None)
+            if item is None or item.get("media-type")!="application/xhtml+xml":return False
+            path=safe_zip_path(str(PurePosixPath(opf).parent),item.get("href",""))
+            if z.getinfo(path).file_size>2*1024*1024:return False
+            page=ET.fromstring(z.read(path))
+            if any(x.tag.rsplit("}",1)[-1].lower() in ("img","image","svg","object","iframe","picture") or any("cover" in v.lower() for k,v in x.attrib.items() if k.rsplit("}",1)[-1] in ("type","class","id","role")) for x in page.iter()):return False
+            return True
+    except (OSError,ValueError,zipfile.BadZipFile,ET.ParseError,ManagerError,KeyError,RuntimeError):return False
+
+def auto_fix_book_plan(folder,code="all",cache=None):
+    if code not in ("all","name","extension","cover"):raise ManagerError("Некорректный выбор.")
+    if locked(folder):return None
+    groups={k:actual_matches(folder,k) for k in BASE_FORMATS}
+    moves=[];cover=None
+    for kind,files in groups.items():
+        if len(files)!=1 or not is_regular(files[0]):continue
+        src=files[0]
+        mismatch=not same_name(src.stem,folder.name)
+        if not ((code in ("all","name") and mismatch) or (code in ("all","extension") and kind=="docx")):continue
+        st=src.stat()
+        result=cache.check(src,st) if cache is not None else inspect_file(src,st.st_size)
+        actual=result.get("actualFormat")
+        ext=result.get("correctExtension")
+        extension=kind=="docx" and actual in ("doc","docx") and ext in (".doc",".docx") and ext!=src.suffix.lower()
+        missing_cover=kind=="epub" and result.get("epubCheck") and not result["epubCheck"].get("error") and not result["epubCheck"].get("cover")
+        if result["issue"] and not extension and not missing_cover:continue
+        rename_name=mismatch and code in ("all","name")
+        rename_ext=extension and code in ("all","extension")
+        if not (rename_name or rename_ext):continue
+        dst=folder/((folder.name if rename_name else src.stem)+(ext if rename_ext else src.suffix))
+        if target_conflict(src,dst):continue
+        moves.append({"src":src.name,"dst":dst.name,"name":rename_name,"extension":rename_ext,"stamp":file_stamp(src)})
+    if code in ("all","cover") and len(groups["epub"])==len(groups["jpg"])==1:
+        epub,jpg=groups["epub"][0],groups["jpg"][0]
+        if safe_cover_candidate(epub,jpg):
+            cover={"epub":epub.name,"jpg":jpg.name}
+    if not moves and not cover:return None
+    content={"moves":moves,"cover":cover,"code":code,"stamp":folder_signature(folder)}
+    content["token"]=hashlib.sha256(json.dumps(content,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    return content
+
+def auto_fix_plan(root,paths,code,cache=None):
+    if not isinstance(paths,list) or len(paths)>20000:raise ManagerError("Некорректный выбор.")
+    jobs=[];names=extensions=covers=0;skipped=0
+    for rel in dict.fromkeys(paths):
+        try:plan=auto_fix_book_plan(locate(root,rel),code,cache)
+        except (OSError,ManagerError,ValueError):plan=None
+        if not plan:
+            skipped+=1;continue
+        n=sum(x["name"] for x in plan["moves"]);e=sum(x["extension"] for x in plan["moves"]);c=int(bool(plan["cover"]))
+        names+=n;extensions+=e;covers+=c
+        jobs.append({"path":rel,"token":plan["token"],"count":n+e+c})
+    return {"jobs":jobs,"names":names,"extensions":extensions,"covers":covers,"skipped":skipped}
+
+def insert_cover_backup(folder,epub,jpg):
+    if not safe_cover_candidate(epub,jpg):raise ManagerError("Обложку нужно проверить вручную.")
+    before=file_stamp(epub);jpg_before=file_stamp(jpg)
+    with tempfile.TemporaryDirectory(prefix=".bwm-cover-",dir=str(folder)) as work:
+        staged=Path(work)/"book.epub";shutil.copy2(epub,staged)
+        embed_cover(staged,jpg)
+        if not epub_info(staged).get("cover") or locked(folder) or not is_regular(epub) or not is_regular(jpg) or file_stamp(epub)!=before or file_stamp(jpg)!=jpg_before:
+            raise ManagerError("Файл уже существует или изменился.")
+        backup=folder/(".bookworkflow-cover-"+os.urandom(8).hex()+".epub")
+        # Backup must be complete before the original is replaced.
+        shutil.copy2(epub,backup)
+        if hash_file(backup)!=hash_file(epub) or file_stamp(epub)!=before or locked(folder):
+            raise ManagerError("Файл уже существует или изменился.")
+        os.replace(staged,epub)
+
+def auto_fix_apply(db,root,jobs,code):
+    if not isinstance(jobs,list) or len(jobs)>50:raise ManagerError("Некорректный выбор.")
+    count=0;failures=[]
+    for job in jobs:
+        rel=job.get("path","")
+        try:
+            folder=locate(root,rel)
+            plan=auto_fix_book_plan(folder,code)
+            if not plan or plan["token"]!=job.get("token"):
+                raise ManagerError("Файлы изменились после проверки. Повторите проверку.")
+            changes=0
+            # The cover is processed before file renames, using the previewed paths.
+            if plan["cover"]:
+                try:
+                    insert_cover_backup(folder,folder/plan["cover"]["epub"],folder/plan["cover"]["jpg"]);changes+=1
+                    for move in plan["moves"]:
+                        if move["src"]==plan["cover"]["epub"]:move["stamp"]=file_stamp(folder/move["src"])
+                except Exception as e:failures.append({"path":rel,"error":str(e)})
+            for move in plan["moves"]:
+                try:
+                    if locked(folder):raise ManagerError("Закройте документ Word перед переименованием.")
+                    source=folder/move["src"]
+                    if not is_regular(source) or file_stamp(source)!=move["stamp"]:raise ManagerError("Файлы изменились после проверки. Повторите проверку.")
+                    safe_auto_rename(source,folder/move["dst"])
+                    changes+=int(move["name"])+int(move["extension"])
+                except Exception as e:failures.append({"path":rel,"error":str(e)})
+            count+=changes
+            if changes:journal(db,"auto-fix",rel)
+        except (OSError,ManagerError,ValueError) as e:failures.append({"path":rel,"error":str(e)})
+    return {"count":count,"failures":failures}
+
+def pdf_source(folder):
+    if actual_matches(folder,"pdf"):raise ManagerError("PDF уже существует. Он не будет заменён.")
+    docs=actual_matches(folder,"docx")
+    if len(docs)!=1 or not is_regular(docs[0]):raise ManagerError("Нужен один исходный DOC или DOCX.")
+    if locked(folder):raise ManagerError("Закройте документ Word перед преобразованием.")
+    src=docs[0]; st=src.stat()
+    result=inspect_file(src,st.st_size);actual=result.get("actualFormat")
+    if actual not in ("doc","docx"):raise ManagerError("Не распознан формат Word")
+    if actual=="docx":
+        # A staged document cannot reliably resolve linked images/objects. Never silently omit them.
+        with zipfile.ZipFile(src) as z:
+            for item in z.infolist():
+                if item.filename.endswith(".rels"):
+                    if item.file_size>2*1024*1024:raise ManagerError("Проверьте документ Word вручную.")
+                    for rel in ET.fromstring(z.read(item)):
+                        if rel.get("TargetMode","").lower()=="external" and not rel.get("Type","").endswith("/hyperlink"):
+                            raise ManagerError("Документ содержит внешние ссылки на файлы. Сохраните PDF в Word вручную.")
+                if item.filename.lower().endswith("vbaproject.bin"):raise ManagerError("Проверьте документ Word вручную.")
+    return src,actual
+
+def run_word_pdf(staged,output,work):
+    word=next((p for p in [Path("/Applications/Microsoft Word.app"),Path.home()/"Applications/Microsoft Word.app"] if p.is_dir()),None)
+    libre=next((p for p in [Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),Path.home()/"Applications/LibreOffice.app/Contents/MacOS/soffice"] if p.is_file()),None)
+    if word:
+        script="""on run argv
+set src to POSIX file (item 1 of argv) as text
+set dst to POSIX file (item 2 of argv) as text
+tell application id "com.microsoft.Word"
+set expectedName to item 3 of argv
+set expectedStem to item 4 of argv
+set d to open file name src
+if d is missing value then set d to active document
+if (name of d as text) is not expectedName and (name of d as text) is not expectedStem then error "Wrong document opened"
+try
+save as d file name dst file format format PDF
+close d saving no
+on error errMsg number errNum
+try
+close d saving no
+end try
+error errMsg number errNum
+end try
+end tell
+end run"""
+        subprocess.run(["/usr/bin/osascript","-e",script,str(staged),str(output),staged.name,staged.stem],timeout=300,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        return "Word"
+    if libre:
+        subprocess.run([str(libre),"-env:UserInstallation="+(work/"profile").as_uri(),"--headless","--convert-to","pdf:writer_pdf_Export","--outdir",str(output.parent),str(staged)],timeout=300,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        return "LibreOffice"
+    raise ManagerError("Установите Microsoft Word или LibreOffice.")
+
+def verify_created_pdf(output):
+    if not is_regular(output) or inspect_file(output,output.stat().st_size)["issue"]:
+        raise ManagerError("Не удалось проверить созданный PDF.")
+    validator=os.environ.get("BWM_PDF_VALIDATOR")
+    if sys.platform=="darwin":
+        if not validator:raise ManagerError("Не удалось проверить созданный PDF.")
+        try:subprocess.run([validator,"--validate-pdf",str(output)],check=True,timeout=60,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        except (subprocess.SubprocessError,OSError):raise ManagerError("Не удалось проверить созданный PDF.")
+
+def create_pdf(folder):
+    src,actual=pdf_source(folder);before=file_stamp(src)
+    dest=folder/(folder.name+".pdf")
+    # Staging on the same volume permits a final no-overwrite atomic rename.
+    with tempfile.TemporaryDirectory(prefix=".bookworkflow-pdf-",dir=str(folder)) as tmp:
+        work=Path(tmp);staged=work/("bwm-"+os.urandom(8).hex()+"."+actual);shutil.copy2(src,staged)
+        out=work/"out";out.mkdir();converted=out/(staged.stem+".pdf")
+        try:
+            engine=run_word_pdf(staged,converted,work)
+        except (subprocess.SubprocessError,OSError):
+            raise ManagerError("Не удалось создать PDF. Проверьте Word и разрешение автоматизации macOS. Исходник сохранён.")
+        verify_created_pdf(converted)
+        if locked(folder) or not is_regular(src) or file_stamp(src)!=before or actual_matches(folder,"pdf"):
+            raise ManagerError("Файл уже существует или изменился.")
+        rename_exclusive(converted,dest)
+    return {"name":dest.name,"engine":engine}
+
+
 def site_origin(value):
     p=urllib.parse.urlparse(str(value).strip().rstrip("/"))
     if p.scheme!="https" or not p.hostname or p.username or p.password or p.port or p.path or p.query or p.fragment or not re.fullmatch(r"[a-zA-Z0-9.-]+",p.hostname):
@@ -1294,6 +1542,13 @@ def dispatch(db,a):
     if action=="sync": return sync_remote(db)
     if action=="create":
         result=create_book(root_of(db),a);journal(db,"create",result["path"]);return result
+    if action=="auto_fix_plan":
+        cache=ValidationCache(db)
+        result=auto_fix_plan(root_of(db),a.get("paths"),a.get("code","all"),cache)
+        cache.finish()
+        return result
+    if action=="auto_fix_apply":
+        return auto_fix_apply(db,root_of(db),a.get("jobs"),a.get("code","all"))
     if action in ("correction_plan","correct_files"):
         root=root_of(db);plan,conflicts=correction_plan(root,a.get("paths"),a.get("code"))
         if action=="correction_plan":
@@ -1370,6 +1625,8 @@ def dispatch(db,a):
     if action=="rename":
         parent=category_folder(root,a.get("language"),a.get("category"),create=True) if "language" in a else folder.parent
         return {"path":rename_logged(db,root,folder,a.get("title"),a.get("author"),parent)}
+    if action=="create_pdf":
+        result=create_pdf(folder);journal(db,"create-pdf",a["path"]);return result
     if action=="convert_word":
         done=convert_word(folder)
         if done:journal(db,"convert",str(folder.relative_to(root)))
@@ -1401,6 +1658,8 @@ def localized_result(result,language):
         if b.get("epubCheck") and b["epubCheck"].get("error"): b["epubCheck"]["error"]=translate(b["epubCheck"]["error"],language)
     if "book" in result: book(result["book"])
     for b in result.get("books",[]):book(b)
+    for failure in result.get("failures",[]):
+        if isinstance(failure,dict) and failure.get("error"):failure["error"]=translate(failure["error"],language)
     return result
 
 def main():

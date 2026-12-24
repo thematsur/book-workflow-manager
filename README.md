@@ -4,7 +4,7 @@
 
 A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
 
-**Version 1.3.3** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+**Version 1.3.4** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
 
 ## Install (once)
 
@@ -109,3 +109,10 @@ Backend and JavaScript tests use local fixtures and simulated API replies only. 
 - Catalog → Authors: browse authors by language and book count, search similar spellings, select variants and choose the canonical name. Review the complete folder/file rename preview before applying. Conflicts block the batch, and failed moves are rolled back where possible. Author merges do not have a separate undo command; review the preview carefully.
 - Remembered author aliases and similar spelling suggestions assist import, editing and publication. Names are never automatically merged, and website authors are never modified by this local operation.
 - OPF and KC contents remain untouched. All renames apply only to local folders and recognized book files.
+
+## What is new in 1.3.4
+
+- Create a missing PDF directly from an existing DOC or DOCX, individually or for the current filtered list / selection. Uses Microsoft Word when installed; LibreOffice is used only if Word is absent. Original documents and existing PDFs are never overwritten. Output is checked with PDFKit before it enters the library. Review converted layout, fonts, pagination and footnotes. macOS may request Automation permission for Word.
+- Automatic fixes preview and correction for unambiguous file names, actual DOC/DOCX extensions, and missing EPUB covers with a single validated JPEG. Ambiguous, signed or encrypted EPUBs, conflicts, duplicates and locked documents are left for manual review. Original EPUB files are backed up as hidden files. Corrections are revalidated before writing.
+- Editing book information keeps the current catalog section, filters and list scroll position; books that no longer match disappear from the list.
+- No EPUB editor is included.
