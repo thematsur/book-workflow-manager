@@ -95,6 +95,57 @@ class TestManager(unittest.TestCase):
     def find(self,folder=None):
         folder=folder or self.a
         return next(b for b in m.scan(self.db)["books"] if unicodedata.normalize("NFC",b["path"])==unicodedata.normalize("NFC",str(folder.relative_to(self.root))))
+    def test_readiness_history_and_manual_publication(self):
+        import os
+        epub=self.a/(self.a.name+".epub");jpg=self.a/(self.a.name+".jpg")
+        m.embed_cover(epub,jpg)
+        # Existing completed books retain a historical estimate on first scan.
+        for f in self.a.iterdir():
+            if f.is_file():os.utime(f,(1600000000,1600000000))
+        os.utime(self.a,(1600000000,1600000000))
+        old=self.find()
+        self.assertTrue(old["readyAtEstimated"]);self.assertTrue(old["readyAt"].startswith("2020-"))
+        self.assertEqual(self.find()["readyAt"],old["readyAt"])
+        path=str(self.b.relative_to(self.root))
+        with self.assertRaises(m.ManagerError):m.dispatch(self.db,{"action":"manual_publication","path":path,"published":True})
+        (self.b/(self.b.name+".png")).write_bytes(PNG)
+        (self.b/(self.b.name+".txt")).write_text("Description")
+        m.embed_cover(self.b/(self.b.name+".epub"),self.b/(self.b.name+".jpg"))
+        with patch.object(m,"now",return_value="2026-12-24T12:00:00+00:00"):
+            recent=self.find(self.b)
+        self.assertTrue(recent["ready"]);self.assertFalse(recent["readyAtEstimated"])
+        self.assertEqual(recent["readyAt"],"2026-12-24T12:00:00+00:00")
+        m.dispatch(self.db,{"action":"manual_publication","path":path,"published":True})
+        marked=self.find(self.b);self.assertTrue(marked["manualPublicationAt"])
+        self.assertEqual(marked["online"]["status"],"unknown")
+        new=self.b.with_name("Renamed - Author");self.b.rename(new)
+        self.assertEqual(self.find(new)["readyAt"],recent["readyAt"])
+        self.assertEqual(self.find(new)["manualPublicationAt"],marked["manualPublicationAt"])
+        m.dispatch(self.db,{"action":"manual_publication","path":str(new.relative_to(self.root)),"published":False})
+        self.assertFalse(self.find(new)["manualPublicationAt"])
+        new_dir=self.root/"English"/"Literature"/"New - Author";populate(new_dir)
+        m.embed_cover(new_dir/(new_dir.name+".epub"),new_dir/(new_dir.name+".jpg"))
+        self.assertFalse(self.find(new_dir)["readyAtEstimated"])
+
+    def test_manual_cover_replacement_backup_and_no_duplicate(self):
+        epub=self.a/(self.a.name+".epub");jpg=self.a/(self.a.name+".jpg")
+        m.embed_cover(epub,jpg)
+        original=epub.read_bytes()
+        with zipfile.ZipFile(epub) as z:package=z.read("OEBPS/content.opf")
+        replacement=JPEG[:-2]+bytes.fromhex("fffe0006")+b"test"+JPEG[-2:]
+        jpg.write_bytes(replacement)
+        m.dispatch(self.db,{"action":"embed_cover","path":str(self.a.relative_to(self.root))})
+        self.assertEqual(next(self.a.glob(".bookworkflow-cover-*.epub")).read_bytes(),original)
+        with zipfile.ZipFile(epub) as z:
+            self.assertEqual(z.read("OEBPS/chapter.xhtml"),CHAPTER)
+            self.assertEqual(z.read("OEBPS/bwm-cover.jpg"),replacement)
+            self.assertEqual(z.read("OEBPS/content.opf"),package)
+            self.assertEqual(z.namelist().count("OEBPS/bwm-cover.xhtml"),1)
+        current=epub.read_bytes()
+        (self.a/"other.jpg").write_bytes(JPEG)
+        with self.assertRaises(m.ManagerError):m.dispatch(self.db,{"action":"embed_cover","path":str(self.a.relative_to(self.root))})
+        self.assertEqual(epub.read_bytes(),current)
+
     def test_safe_batch_auto_fix_and_backup(self):
         rel=str(self.a.relative_to(self.root));doc=self.a/(self.a.name+".docx");original=doc.read_bytes()
         doc.rename(self.a/"wrong.doc")

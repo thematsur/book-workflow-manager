@@ -521,6 +521,23 @@ Microsoft Word (или LibreOffice, если Word не установлен). И
 Оставшиеся замечания доступны в разделе «Требуют проверки».|Remaining warnings are listed under Needs review.|Qalan qeydlər Yoxlama tələb edənlər bölməsindədir.|Kalan uyarılar Kontrol gerekli bölümündedir.
 Откройте Microsoft Word один раз и повторите создание PDF. Не найдена временная папка Word.|Open Microsoft Word once and retry PDF creation. The Word temporary folder was not found.|Microsoft Word proqramını bir dəfə açın və PDF yaratmağı təkrarlayın. Word-ün müvəqqəti qovluğu tapılmadı.|Microsoft Word programını bir kez açın ve PDF oluşturmayı tekrar deneyin. Word geçici klasörü bulunamadı.
 Временная папка Word недоступна. Исходник сохранён.|The Word temporary folder is inaccessible. The original is preserved.|Word-ün müvəqqəti qovluğu əlçatan deyil. Mənbə fayl saxlanılıb.|Word geçici klasörüne erişilemiyor. Kaynak dosya korundu.
+Последние готовые|Recently completed|Son hazır kitablar|Son hazırlanan kitaplar
+К публикации|Ready to publish|Dərc edilməyə hazır|Yayımlanmaya hazır
+Опубликованы вручную|Manually published|Əl ilə dərc edilənlər|Elle yayımlananlar
+Опубликовано вручную|Manually published|Əl ilə dərc edilib|Elle yayımlandı
+Приблизительная дата по файлам|Approximate date from files|Fayllara əsasən təxmini tarix|Dosyalara göre yaklaşık tarih
+Дата обнаружения готовности|Date marked ready|Hazır olma tarixi|Hazır olma tarihi
+Заменить обложку EPUB?|Replace the EPUB cover?|EPUB üz qabığı dəyişdirilsin?|EPUB kapağı değiştirilsin mi?
+Заменить обложку EPUB|Replace EPUB cover|EPUB üz qabığını dəyiş|EPUB kapağını değiştir
+Обложка EPUB заменена|EPUB cover replaced|EPUB üz qabığı dəyişdirildi|EPUB kapağı değiştirildi
+Вставить / заменить обложку EPUB|Insert / replace EPUB cover|EPUB üz qabığını əlavə et / dəyiş|EPUB kapağını ekle / değiştir
+Будет использована текущая JPG-обложка из папки книги. Исходный EPUB сохраняется в скрытой резервной копии.|The current JPG in the book folder will be used. The original EPUB is kept as a hidden backup.|Kitab qovluğundakı cari JPG üz qabığı istifadə olunacaq. Orijinal EPUB gizli ehtiyat nüsxədə saxlanılacaq.|Kitap klasöründeki mevcut JPG kapak kullanılacak. Orijinal EPUB gizli yedek olarak saklanacak.
+Отметить как опубликованные вручную|Mark as manually published|Əl ilə dərc edilmiş kimi qeyd et|Elle yayımlandı olarak işaretle
+Снять отметку о публикации|Remove publication mark|Dərc qeydini sil|Yayın işaretini kaldır
+Отметить ручную публикацию?|Mark manual publication?|Əl ilə dərc qeyd edilsin?|Elle yayın işaretlensin mi?
+Снять отметку о публикации?|Remove publication mark?|Dərc qeydi silinsin?|Yayın işareti kaldırılsın mı?
+Изменится только отметка в программе. Сайт не будет изменён.|Only the local mark changes. The website will not be changed.|Yalnız proqramdakı qeyd dəyişəcək. Sayt dəyişdirilməyəcək.|Yalnızca programdaki işaret değişir. Site değiştirilmeyecek.
+Книга ещё не готова.|The book is not ready yet.|Kitab hələ hazır deyil.|Kitap henüz hazır değil.
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

@@ -4,7 +4,7 @@
 
 A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
 
-**Version 1.3.5** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+**Version 1.3.6** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
 
 ## Install (once)
 
@@ -116,6 +116,14 @@ Backend and JavaScript tests use local fixtures and simulated API replies only. 
 - Automatic fixes preview and correction for unambiguous file names, actual DOC/DOCX extensions, and missing EPUB covers with a single validated JPEG. Ambiguous, signed or encrypted EPUBs, conflicts, duplicates and locked documents are left for manual review. Original EPUB files are backed up as hidden files. Corrections are revalidated before writing.
 - Editing book information keeps the current catalog section, filters and list scroll position; books that no longer match disappear from the list.
 - No EPUB editor is included.
+
+## What is new in 1.3.6
+
+- Recently completed books are sorted by when the catalog first observes 100% readiness. On the initial scan, existing completed books receive an approximate date based on their files and folder.
+- The publication queue excludes books verified on the connected site or marked manually published. Manual marks are local, reversible, and never change the remote website.
+- Right-click one or more books for available operations, including PDF creation, automatic corrections, EPUB cover insertion/replacement, and manual publication marks. Use Command+A to select all currently filtered books.
+- Replace a cover already embedded in an EPUB using the current JPG in the book folder. The original EPUB is retained in a hidden backup before replacement.
+- Search only book titles and authors. Website status statistics live in the sidebar, and the local summary and toolbar take less space.
 
 ## What is new in 1.3.5
 

@@ -3,7 +3,7 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 let src=fs.readFileSync(fs.existsSync(path.resolve(__dirname,"../Source/index.html"))?path.resolve(__dirname,"../Source/index.html"):path.resolve(__dirname,"index.html"),"utf8").match(/<script>([\s\S]+)<\/script>/)[1];
 const mark='$("choose-root").onclick=chooseRoot;';
 assert(src.includes(mark));
-src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF};return;'+mark);
+src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed};return;'+mark);
 const ctx={window:{},document:{getElementById:()=>({})}};vm.createContext(ctx);vm.runInContext(src,ctx);const c=ctx.logic;
 const types=["pdf","docx","epub","jpg","png","txt"];
 function b(title,author,language,category,p,online,priority){return {title,author,language,category,present:p,online:{status:online},priority,modified:0,files:Object.fromEntries(types.map((k,i)=>[k,i<p?{size:100}:null]))};}
@@ -56,3 +56,16 @@ assert.equal(c.canMakePDF({...missingPDF,alternatives:{pdf:[],docx:["a.doc","b.d
 assert.equal(c.canMakePDF({...missingPDF,files:{pdf:null,docx:{size:123,actualFormat:"rtf"}}}),false);
 assert.equal(c.canMakePDF({...missingPDF,files:{pdf:null,docx:{size:123,actualFormat:"doc"}}}),true);
 console.log("PASS: PDF creation availability.");
+
+const completedOld={...a,ready:true,readyAt:"2020-01-01T00:00:00+00:00",online:{status:"unknown"}};
+const completedNew={...n,ready:true,readyAt:"2026-12-24T00:00:00+00:00",online:{status:"unknown"}};
+const manual={...completedNew,manualPublicationAt:"2026-12-24T01:00:00+00:00"};
+assert.equal(c.getResults([a,r,n],{...opts,query:"История"}).length,0);
+assert.equal(c.getResults([a,r,n],{...opts,query:"English"}).length,0);
+assert.equal(c.getResults([a,r,n],{...opts,query:"Автор"}).length,1);
+assert.equal(c.getResults([completedOld,completedNew],{...opts,filter:"recent-ready",sort:"completed"})[0].title,completedNew.title);
+assert.equal(c.getResults([completedOld,manual],{...opts,filter:"publication-queue"}).length,1);
+assert.equal(c.getResults([completedOld,manual],{...opts,filter:"manual-published"}).length,1);
+assert.equal(c.getResults([{...completedOld,online:{status:"published"}}],{...opts,filter:"publication-queue"}).length,0);
+assert.equal(c.canEmbed({files:{epub:{size:5},jpg:{size:5}},alternatives:{epub:["book.epub"],jpg:["book.jpg"]},epubCheck:{cover:true}}),true);
+console.log("PASS: title/author-only search, recent readiness, publication queue and cover replacement.");

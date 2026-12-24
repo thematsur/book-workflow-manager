@@ -29,7 +29,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.3.5"
+APP_VERSION = "1.3.6"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -277,7 +277,7 @@ def book_record(root, folder, deep=False,cache=None):
     steps=len(REQUIRED)+1+int(cover_required)
     completed=present+int(cat!=UNCATEGORIZED)+int(cover_required and bool(checked and checked.get("cover")))
     st=folder.stat()
-    return {"path":str(rel),"id":str(st.st_dev)+":"+str(st.st_ino),"folder":folder_name,
+    return {"path":str(rel),"id":str(st.st_dev)+":"+str(st.st_ino),"birth":str(getattr(st,"st_birthtime","")),"folder":folder_name,
             "title":title,"author":author,"language":lang,"languageCode":lang_code(lang),
             "category":cat,"files":files,"alternatives":alternatives,"warnings":[d["message"] for d in diagnostics],"diagnostics":diagnostics,
             "present":present,"total":len(REQUIRED),"completedSteps":completed,"totalSteps":steps,"ready":completed==steps,
@@ -295,6 +295,8 @@ def catalog_state(data_dir):
       CREATE TABLE IF NOT EXISTS book_state(id TEXT PRIMARY KEY, priority TEXT NOT NULL DEFAULT 'normal', online_id TEXT);
       CREATE TABLE IF NOT EXISTS online_books(id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL, language TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS validation_cache(path TEXT PRIMARY KEY, stamp TEXT NOT NULL, result TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS readiness_roots(root TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS readiness(root TEXT NOT NULL, book_id TEXT NOT NULL, birth TEXT NOT NULL, ready INTEGER NOT NULL, ready_at TEXT NOT NULL, estimated INTEGER NOT NULL, requirements TEXT NOT NULL, manual_at TEXT NOT NULL DEFAULT '', PRIMARY KEY(root,book_id,birth));
       CREATE TABLE IF NOT EXISTS ignored_warnings(path TEXT PRIMARY KEY, stamp TEXT NOT NULL, issue TEXT NOT NULL);
     """)
     return db
@@ -371,6 +373,45 @@ def load_formats(db):
     FORMATS=dict(BASE_FORMATS)
     FORMATS.update({k:("."+k,) for k in REQUIRED if k not in FORMATS})
 
+def estimated_completion(b):
+    stamps=[b["files"][k]["modified"]/1e9 for k in REQUIRED if b["files"].get(k)]
+    stamp=max(stamps+[b["modified"]])
+    return dt.datetime.fromtimestamp(stamp,dt.timezone.utc).isoformat(timespec="seconds")
+
+def update_readiness(db,root,books,complete_scan=False):
+    """Track observed transitions, without assigning today's date to the old library."""
+    root=str(root)
+    prior={(r["book_id"],r["birth"]):r for r in db.execute("SELECT * FROM readiness WHERE root=?",(root,))}
+    initialized=bool(db.execute("SELECT 1 FROM readiness_roots WHERE root=?",(root,)).fetchone())
+    requirements=",".join(sorted(REQUIRED)); observed=now(); changes=[]
+    for b in books:
+        r=prior.get((b["id"],b["birth"]))
+        manual=r["manual_at"] if r else ""
+        if not b["ready"]:
+            stamp,estimated="",0
+        elif r and r["ready"] and r["ready_at"]:
+            stamp,estimated=r["ready_at"],r["estimated"]
+        elif (not r and not initialized) or (r and r["requirements"]!=requirements):
+            stamp,estimated=estimated_completion(b),1
+        else:
+            stamp,estimated=observed,0
+        values=(int(b["ready"]),stamp,estimated,requirements,manual)
+        if not r or values!=tuple(r[k] for k in ("ready","ready_at","estimated","requirements","manual_at")):
+            changes.append((root,b["id"],b["birth"],*values))
+        b.update(readyAt=stamp,readyAtEstimated=bool(estimated),manualPublicationAt=manual)
+    with db:
+        db.executemany("""INSERT INTO readiness(root,book_id,birth,ready,ready_at,estimated,requirements,manual_at) VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(root,book_id,birth) DO UPDATE SET ready=excluded.ready,ready_at=excluded.ready_at,estimated=excluded.estimated,requirements=excluded.requirements""",changes)
+        if complete_scan and not initialized:db.execute("INSERT OR IGNORE INTO readiness_roots VALUES(?)",(root,))
+
+def manual_publication(db,root,b,published):
+    if not isinstance(published,bool):raise ManagerError("Некорректный выбор.")
+    if published and not b["ready"]:raise ManagerError("Книга ещё не готова.")
+    update_readiness(db,root,[b])
+    with db:
+        db.execute("UPDATE readiness SET manual_at=? WHERE root=? AND book_id=? AND birth=?",(now() if published else "",str(root),b["id"],b["birth"]))
+    return {}
+
 def scan(db):
     load_formats(db)
     meta={"formats":list(FORMATS),"requiredFormats":list(REQUIRED),"integration":{"connected":bool(get_setting(db,"sync_url") or get_setting(db,"admin_url")),"name":get_setting(db,"site_name"),"adminUrl":get_setting(db,"admin_url")}}
@@ -403,6 +444,7 @@ def scan(db):
                 except (OSError,ManagerError) as e: errors.append(str(e))
         hierarchy.append({"name":lang.name,"categories":categories})
     cache.finish(prune=not errors)
+    update_readiness(db,root,books,complete_scan=not errors)
     counts={}
     for b in books:
         key=(b["languageCode"],norm(b["title"]),norm(b["author"]))
@@ -752,13 +794,15 @@ def embed_cover(epub,jpg):
     try:
         with zipfile.ZipFile(epub) as src:
             if "META-INF/signatures.xml" in src.namelist(): raise ManagerError("Подписанный EPUB не изменяется.")
-            if any(x.flag_bits & 1 for x in src.infolist()): raise ManagerError("Зашифрованный EPUB не поддерживается.")
+            if "META-INF/encryption.xml" in src.namelist() or any(x.flag_bits & 1 for x in src.infolist()): raise ManagerError("Зашифрованный EPUB не поддерживается.")
             opf,package,metadata,manifest,spine=epub_package(src)
             cover=current_cover(metadata,manifest)
+            replacing=cover is not None
             version=package.get("version","2.0")
             base=str(PurePosixPath(opf).parent)
             updates={}
             if cover is not None:
+                if not cover.get("id"):raise ManagerError("Обложка EPUB не имеет идентификатора.")
                 target=safe_zip_path(base,cover.get("href",""))
                 media=cover.get("media-type","")
                 if target not in src.namelist(): raise ManagerError("Существующая обложка отсутствует в EPUB.")
@@ -784,18 +828,19 @@ def embed_cover(epub,jpg):
                 xhtml=('<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="'+XHTML+'"><head><title>Cover</title></head><body style="margin:0;text-align:center;"><div><img src="'+image_href+'" alt="Cover" style="max-width:100%;max-height:100%;"/></div></body></html>').encode("utf-8")
                 updates[safe_zip_path(base,image_href)]=jpg_data
                 updates[safe_zip_path(base,page_href)]=xhtml
-            image_id=cover.get("id")
-            if not image_id: raise ManagerError("Обложка EPUB не имеет идентификатора.")
-            if version.startswith("3"):
-                props=cover.get("properties","").split()
-                if "cover-image" not in props: cover.set("properties"," ".join(props+["cover-image"]))
-            legacy=[x for x in metadata.findall(xml_q("meta")) if x.get("name","").lower()=="cover"]
-            if legacy:
-                legacy[0].set("content",image_id)
-                for item in legacy[1:]: metadata.remove(item)
-            elif version.startswith("2"):
-                ET.SubElement(metadata,xml_q("meta"),{"name":"cover","content":image_id})
-            updates[opf]=ET.tostring(package,encoding="utf-8",xml_declaration=True)
+            if not replacing:
+                image_id=cover.get("id")
+                if not image_id: raise ManagerError("Обложка EPUB не имеет идентификатора.")
+                if version.startswith("3"):
+                    props=cover.get("properties","").split()
+                    if "cover-image" not in props: cover.set("properties"," ".join(props+["cover-image"]))
+                legacy=[x for x in metadata.findall(xml_q("meta")) if x.get("name","").lower()=="cover"]
+                if legacy:
+                    legacy[0].set("content",image_id)
+                    for item in legacy[1:]: metadata.remove(item)
+                elif version.startswith("2"):
+                    ET.SubElement(metadata,xml_q("meta"),{"name":"cover","content":image_id})
+                updates[opf]=ET.tostring(package,encoding="utf-8",xml_declaration=True)
             with zipfile.ZipFile(tmp,"w",allowZip64=True) as out:
                 out.writestr("mimetype",b"application/epub+zip",compress_type=zipfile.ZIP_STORED)
                 for item in src.infolist():
@@ -1088,7 +1133,13 @@ def auto_fix_plan(root,paths,code,cache=None):
     return {"jobs":jobs,"names":names,"extensions":extensions,"covers":covers,"skipped":skipped}
 
 def insert_cover_backup(folder,epub,jpg):
-    if not safe_cover_candidate(epub,jpg):raise ManagerError("Обложку нужно проверить вручную.")
+    return embed_cover_backup(folder,epub,jpg,automatic=True)
+
+def embed_cover_backup(folder,epub,jpg,automatic=False):
+    if automatic and not safe_cover_candidate(epub,jpg):raise ManagerError("Обложку нужно проверить вручную.")
+    if not is_regular(epub) or not is_regular(jpg) or locked(folder) or actual_matches(folder,"epub")!=[epub] or actual_matches(folder,"jpg")!=[jpg]:
+        raise ManagerError("Несколько файлов этого типа. Сначала устраните неоднозначность.")
+    if jpg.stat().st_size>30*1024*1024:raise ManagerError("Выберите корректную JPEG-обложку до 30 МБ.")
     before=file_stamp(epub);jpg_before=file_stamp(jpg)
     with tempfile.TemporaryDirectory(prefix=".bwm-cover-",dir=str(folder)) as work:
         staged=Path(work)/"book.epub";shutil.copy2(epub,staged)
@@ -1100,6 +1151,7 @@ def insert_cover_backup(folder,epub,jpg):
         shutil.copy2(epub,backup)
         if hash_file(backup)!=hash_file(epub) or file_stamp(epub)!=before or locked(folder):
             raise ManagerError("Файл уже существует или изменился.")
+        if file_stamp(jpg)!=jpg_before or not is_regular(jpg):raise ManagerError("Файл уже существует или изменился.")
         os.replace(staged,epub)
 
 def auto_fix_apply(db,root,jobs,code):
@@ -1642,7 +1694,8 @@ def dispatch(db,a):
                     if row["alias"]!=row["canonical"]:
                         db.execute("INSERT OR IGNORE INTO author_aliases VALUES(?,?,?,?)",(str(root_of(db)),row["language"],author_name(row["alias"]),author_name(row["canonical"])))
         return {"count":len(records)}
-    root,folder,b=get_book(db,a.get("path"),action=="detail")
+    root,folder,b=get_book(db,a.get("path"),action in ("detail","manual_publication"))
+    if action=="manual_publication":return manual_publication(db,root,b,a.get("published"))
     if action=="detail":
         description,warning=read_description(folder)
         b["description"]=description;b["descriptionWarning"]=warning
@@ -1674,7 +1727,7 @@ def dispatch(db,a):
         return {"changed":done}
     if action=="trash_prepare":return {"trashPath":str(folder)}
     if action=="embed_cover":
-        embed_cover(selected_file(folder,"epub"),selected_file(folder,"jpg"));journal(db,"cover",a["path"]);return {}
+        embed_cover_backup(folder,selected_file(folder,"epub"),selected_file(folder,"jpg"));journal(db,"cover",a["path"]);return {}
     if action=="priority":
         v=a.get("priority")
         if v not in ("high","normal","low"): raise ManagerError("Некорректный приоритет.")
