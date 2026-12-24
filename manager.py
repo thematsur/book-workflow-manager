@@ -29,7 +29,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -1153,11 +1153,46 @@ def pdf_source(folder):
                 if item.filename.lower().endswith("vbaproject.bin"):raise ManagerError("Проверьте документ Word вручную.")
     return src,actual
 
+def find_word_application():
+    return next((p for p in [Path("/Applications/Microsoft Word.app"),Path.home()/"Applications/Microsoft Word.app"] if p.is_dir()),None)
+
+def word_cache_directory(home=None):
+    """Use Word's existing sandbox cache; never manufacture a container or follow a symlink out of it."""
+    home=Path(home) if home is not None else Path.home()
+    container=home/"Library"/"Containers"/"com.microsoft.Word"
+    data=container/"Data"
+    library=data/"Library"
+    cache=library/"Caches"
+    for part in (container,data,library):
+        if part.is_symlink() or not part.is_dir():
+            raise ManagerError("Откройте Microsoft Word один раз и повторите создание PDF. Не найдена временная папка Word.")
+    if cache.is_symlink():
+        raise ManagerError("Временная папка Word недоступна. Исходник сохранён.")
+    try:
+        cache.mkdir(mode=0o700,exist_ok=True)
+        if not cache.is_dir() or cache.stat().st_uid!=os.getuid():
+            raise OSError("Invalid Word cache directory")
+        cache.resolve().relative_to(container.resolve())
+    except (OSError,ValueError):
+        raise ManagerError("Временная папка Word недоступна. Исходник сохранён.")
+    return cache
+
 def run_word_pdf(staged,output,work):
-    word=next((p for p in [Path("/Applications/Microsoft Word.app"),Path.home()/"Applications/Microsoft Word.app"] if p.is_dir()),None)
-    libre=next((p for p in [Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),Path.home()/"Applications/LibreOffice.app/Contents/MacOS/soffice"] if p.is_file()),None)
+    word=find_word_application()
     if word:
-        script="""on run argv
+        # Word can open and save inside its own app sandbox. It must never be
+        # asked to access the library or a different external file for every book.
+        cache=word_cache_directory()
+        try:
+            temp=tempfile.TemporaryDirectory(prefix="BookWorkflowManager-PDF-",dir=str(cache))
+        except OSError:
+            raise ManagerError("Временная папка Word недоступна. Исходник сохранён.")
+        with temp as directory:
+            private=Path(directory)
+            word_staged=private/staged.name
+            word_output=private/output.name
+            shutil.copyfile(staged,word_staged)
+            script="""on run argv
 set src to POSIX file (item 1 of argv) as text
 set dst to POSIX file (item 2 of argv) as text
 tell application id "com.microsoft.Word"
@@ -1177,8 +1212,14 @@ error errMsg number errNum
 end try
 end tell
 end run"""
-        subprocess.run(["/usr/bin/osascript","-e",script,str(staged),str(output),staged.name,staged.stem],timeout=300,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            subprocess.run(["/usr/bin/osascript","-e",script,str(word_staged),str(word_output),word_staged.name,word_staged.stem],timeout=300,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            if not is_regular(word_output) or not word_output.stat().st_size:
+                raise ManagerError("Не удалось проверить созданный PDF.")
+            # The final library-side staging directory is on the target volume,
+            # so the existing validation and exclusive rename remain unchanged.
+            shutil.copyfile(word_output,output)
         return "Word"
+    libre=next((p for p in [Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),Path.home()/"Applications/LibreOffice.app/Contents/MacOS/soffice"] if p.is_file()),None)
     if libre:
         subprocess.run([str(libre),"-env:UserInstallation="+(work/"profile").as_uri(),"--headless","--convert-to","pdf:writer_pdf_Export","--outdir",str(output.parent),str(staged)],timeout=300,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         return "LibreOffice"

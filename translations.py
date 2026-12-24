@@ -519,6 +519,8 @@ Microsoft Word (или LibreOffice, если Word не установлен). И
 Без автоматических исправлений:|Without automatic fixes:|Avtomatik düzəlişsiz:|Otomatik düzeltme olmayanlar:
 Не удалось исправить:|Could not fix:|Düzəldilə bilmədi:|Düzeltilemedi:
 Оставшиеся замечания доступны в разделе «Требуют проверки».|Remaining warnings are listed under Needs review.|Qalan qeydlər Yoxlama tələb edənlər bölməsindədir.|Kalan uyarılar Kontrol gerekli bölümündedir.
+Откройте Microsoft Word один раз и повторите создание PDF. Не найдена временная папка Word.|Open Microsoft Word once and retry PDF creation. The Word temporary folder was not found.|Microsoft Word proqramını bir dəfə açın və PDF yaratmağı təkrarlayın. Word-ün müvəqqəti qovluğu tapılmadı.|Microsoft Word programını bir kez açın ve PDF oluşturmayı tekrar deneyin. Word geçici klasörü bulunamadı.
+Временная папка Word недоступна. Исходник сохранён.|The Word temporary folder is inaccessible. The original is preserved.|Word-ün müvəqqəti qovluğu əlçatan deyil. Mənbə fayl saxlanılıb.|Word geçici klasörüne erişilemiyor. Kaynak dosya korundu.
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

@@ -138,6 +138,62 @@ class TestManager(unittest.TestCase):
         self.assertEqual(doc.read_bytes(),before);self.assertTrue(pdf.exists())
         with self.assertRaises(m.ManagerError):m.create_pdf(self.a)
         self.assertEqual(doc.read_bytes(),before)
+    def test_word_pdf_uses_private_word_cache_and_cleans_up(self):
+        home=self.base/"MockHome"
+        cache=home/"Library"/"Containers"/"com.microsoft.Word"/"Data"/"Library"/"Caches"
+        cache.mkdir(parents=True)
+        pdf=self.a/(self.a.name+".pdf");pdf.unlink()
+        doc=self.a/(self.a.name+".docx");original=doc.read_bytes()
+        other_cache=cache/"existing.txt";other_cache.write_bytes(b"unrelated")
+        paths=[]
+        def fake_osascript(argv,**kwargs):
+            self.assertEqual(argv[0],"/usr/bin/osascript")
+            a,b=Path(argv[3]),Path(argv[4])
+            self.assertEqual(a.parent,b.parent)
+            self.assertEqual(a.parent.parent,cache)
+            self.assertTrue(a.parent.name.startswith("BookWorkflowManager-PDF-"))
+            self.assertEqual(a.read_bytes(),original)
+            self.assertEqual(argv[5],a.name)
+            self.assertEqual(argv[6],a.stem)
+            self.assertFalse(b.exists())
+            paths.append(a.parent)
+            make_pdf(b)
+        with patch.object(m,"find_word_application",return_value=Path("/Applications/Microsoft Word.app")), patch.object(m.Path,"home",return_value=home), patch.object(m.subprocess,"run",side_effect=fake_osascript), patch.object(m,"verify_created_pdf"):
+            result=m.create_pdf(self.a)
+        self.assertEqual(result["engine"],"Word")
+        self.assertTrue(pdf.is_file());self.assertEqual(doc.read_bytes(),original)
+        self.assertEqual(len(paths),1);self.assertFalse(paths[0].exists())
+        self.assertEqual(other_cache.read_bytes(),b"unrelated")
+        self.assertEqual(list(self.a.glob(".bookworkflow-pdf-*")),[])
+
+    def test_word_pdf_cleans_up_on_failed_conversion(self):
+        home=self.base/"MockHome"
+        cache=home/"Library"/"Containers"/"com.microsoft.Word"/"Data"/"Library"/"Caches"
+        cache.mkdir(parents=True)
+        pdf=self.a/(self.a.name+".pdf");pdf.unlink()
+        doc=self.a/(self.a.name+".docx");original=doc.read_bytes()
+        def failed_osascript(argv,**kwargs):
+            Path(argv[4]).write_bytes(b"partial")
+            raise m.subprocess.CalledProcessError(1,argv)
+        with patch.object(m,"find_word_application",return_value=Path("/Applications/Microsoft Word.app")), patch.object(m.Path,"home",return_value=home), patch.object(m.subprocess,"run",side_effect=failed_osascript):
+            with self.assertRaises(m.ManagerError):m.create_pdf(self.a)
+        self.assertFalse(pdf.exists());self.assertEqual(doc.read_bytes(),original)
+        self.assertEqual(list(cache.iterdir()),[])
+        self.assertEqual(list(self.a.glob(".bookworkflow-pdf-*")),[])
+
+    def test_word_cache_rejects_missing_container_and_symlink(self):
+        home=self.base/"MockHome";home.mkdir()
+        with self.assertRaises(m.ManagerError):m.word_cache_directory(home)
+        self.assertFalse((home/"Library").exists())
+        cache=home/"Library"/"Containers"/"com.microsoft.Word"/"Data"/"Library"/"Caches"
+        cache.parent.mkdir(parents=True)
+        outside=self.base/"outside";outside.mkdir()
+        cache.symlink_to(outside,target_is_directory=True)
+        with self.assertRaises(m.ManagerError):m.word_cache_directory(home)
+        self.assertEqual(list(outside.iterdir()),[])
+        cache.unlink()
+        self.assertEqual(m.word_cache_directory(home),cache)
+        self.assertTrue(cache.is_dir())
     def test_create_pdf_legacy_doc_and_race(self):
         pdf=self.a/(self.a.name+".pdf");pdf.unlink();doc=self.a/(self.a.name+".docx")
         make_cfb(doc);before=doc.read_bytes()

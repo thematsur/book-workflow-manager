@@ -4,7 +4,7 @@
 
 A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
 
-**Version 1.3.4** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+**Version 1.3.5** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
 
 ## Install (once)
 
@@ -116,3 +116,8 @@ Backend and JavaScript tests use local fixtures and simulated API replies only. 
 - Automatic fixes preview and correction for unambiguous file names, actual DOC/DOCX extensions, and missing EPUB covers with a single validated JPEG. Ambiguous, signed or encrypted EPUBs, conflicts, duplicates and locked documents are left for manual review. Original EPUB files are backed up as hidden files. Corrections are revalidated before writing.
 - Editing book information keeps the current catalog section, filters and list scroll position; books that no longer match disappear from the list.
 - No EPUB editor is included.
+
+## What is new in 1.3.5
+
+- Word-to-PDF conversion now uses a private temporary directory in Word's existing sandbox cache for the Word input and output. This avoids exposing a new library path to Word on each conversion. Converted output is copied back to a temporary location on the target volume, validated and moved without overwriting any existing PDF. The working files are cleaned up, including after a failed conversion.
+- On macOS 14 or newer, macOS may ask for access to Word's app data; allow this if you want to use conversion. Existing automation permissions still apply. If the Word container is not present, start Word once first. No security settings are changed. Native Word behavior must still be tested on a Mac.
