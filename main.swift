@@ -3,7 +3,7 @@ import WebKit
 import PDFKit
 import ImageIO
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var language: String = "en"
@@ -11,6 +11,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var loginWeb: WKWebView?
     var loginOrigin: String?
     var loginStore: WKWebsiteDataStore?
+    // Related windows share only the isolated website session, not the app bridge.
+    private var loginPopups: [ObjectIdentifier:NSWindow] = [:]
+    private func isSiteView(_ view:WKWebView) -> Bool {
+        return view === loginWeb || loginPopups[ObjectIdentifier(view)] != nil
+    }
+    private func allowedSiteURL(_ url:URL?) -> Bool {
+        guard let url=url,let origin=loginOrigin,
+              let host=URL(string:origin)?.host?.lowercased() else { return false }
+        return url.scheme=="https" && url.host?.lowercased()==host && url.port==nil && url.user==nil && url.password==nil
+    }
+    private func closeSitePopups() {
+        let panels=Array(loginPopups.values)
+        loginPopups.removeAll()
+        for panel in panels { panel.close() }
+    }
+    func windowWillClose(_ notification:Notification) {
+        if let panel=notification.object as? NSWindow,let view=panel.contentView as? WKWebView {
+            loginPopups.removeValue(forKey:ObjectIdentifier(view))
+        }
+    }
     func validOrigin(_ raw:String) -> String? {
         guard let u=URLComponents(string:raw), u.scheme=="https", let host=u.host,
               !host.isEmpty, u.user==nil, u.password==nil, u.port==nil,
@@ -21,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func login(_ id:String,_ origin:String,path:String="/admin/books") {
         guard let url=URL(string:origin+path) else { failure(id,t("Укажите HTTPS-адрес сайта без пути."));return }
         if origin != loginOrigin || loginWeb == nil {
+            closeSitePopups()
             loginWindow?.close()
             let config=WKWebViewConfiguration()
             // Never attach the local filesystem bridge to remote content.
@@ -28,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             config.websiteDataStore=store
             let view=WKWebView(frame:.zero,configuration:config)
             view.navigationDelegate=self
+            view.uiDelegate=self
             let panel=NSWindow(contentRect:NSRect(x:0,y:0,width:950,height:660),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
             panel.title=t("Вход на сайт")+" — "+origin
             panel.isReleasedWhenClosed=false
@@ -151,14 +173,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
-        if webView === loginWeb {
-            // A separate ephemeral login view; no local file loads, no cross-origin navigation.
-            let allowed = url?.scheme == "https" && url?.host?.lowercased() == loginOrigin.flatMap { URL(string:$0)?.host?.lowercased() } && url?.port == nil && url?.user == nil && url?.password == nil
-            decisionHandler(allowed ? .allow : .cancel)
+        if isSiteView(webView) {
+            // A trusted opener may begin with an empty popup and then navigate.
+            // Local files, other origins and non-HTTPS destinations remain blocked.
+            let isBlank=url?.absoluteString=="about:blank"
+            let relatedBlank=isBlank && (loginPopups[ObjectIdentifier(webView)] != nil ||
+                (navigationAction.targetFrame==nil && allowedSiteURL(navigationAction.sourceFrame.request.url)))
+            decisionHandler(allowedSiteURL(url) || relatedBlank ? .allow : .cancel)
             return
         }
         let bundled = Bundle.main.url(forResource: "index-"+language, withExtension: "html")
         decisionHandler(url?.isFileURL == true && url?.standardizedFileURL == bundled?.standardizedFileURL ? .allow : .cancel)
+    }
+    func webView(_ webView:WKWebView, createWebViewWith configuration:WKWebViewConfiguration,
+                 for navigationAction:WKNavigationAction, windowFeatures:WKWindowFeatures) -> WKWebView? {
+        // Next.js links and window.open can request a new browsing context.
+        // Use WebKit's supplied related configuration so the login is retained.
+        guard isSiteView(webView),navigationAction.targetFrame==nil,
+              allowedSiteURL(navigationAction.sourceFrame.request.url),
+              allowedSiteURL(navigationAction.request.url) || navigationAction.request.url?.absoluteString=="about:blank"
+        else { return nil }
+        let popup=WKWebView(frame:.zero,configuration:configuration)
+        popup.navigationDelegate=self
+        popup.uiDelegate=self
+        let panel=NSWindow(contentRect:NSRect(x:0,y:0,width:920,height:660),
+                           styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+        panel.title=t("Вход на сайт")+" — "+(loginOrigin ?? "")
+        panel.isReleasedWhenClosed=false
+        panel.contentView=popup
+        panel.delegate=self
+        panel.center()
+        loginPopups[ObjectIdentifier(popup)]=panel
+        panel.makeKeyAndOrderFront(nil)
+        return popup
+    }
+    func webViewDidClose(_ webView:WKWebView) {
+        if let panel=loginPopups[ObjectIdentifier(webView)] {
+            panel.close()
+        } else if webView === loginWeb {
+            loginWindow?.orderOut(nil)
+        }
+    }
+    private func siteDialogWindow(_ view:WKWebView,_ frame:WKFrameInfo) -> NSWindow? {
+        guard isSiteView(view),allowedSiteURL(frame.request.url),let panel=view.window,panel.isVisible else {return nil}
+        return panel
+    }
+    private func siteAlert(_ message:String) -> NSAlert {
+        let alert=NSAlert()
+        alert.messageText=t("Сообщение сайта")
+        alert.informativeText=message
+        return alert
+    }
+    func webView(_ webView:WKWebView,runJavaScriptAlertPanelWithMessage message:String,
+                 initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping ()->Void) {
+        guard let panel=siteDialogWindow(webView,frame) else {completionHandler();return}
+        let alert=siteAlert(message)
+        alert.addButton(withTitle:t("Закрыть"))
+        alert.beginSheetModal(for:panel) { _ in completionHandler() }
+    }
+    func webView(_ webView:WKWebView,runJavaScriptConfirmPanelWithMessage message:String,
+                 initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping (Bool)->Void) {
+        guard let panel=siteDialogWindow(webView,frame) else {completionHandler(false);return}
+        let alert=siteAlert(message)
+        alert.addButton(withTitle:t("Подтвердить"))
+        alert.addButton(withTitle:t("Отмена"))
+        alert.beginSheetModal(for:panel) { response in completionHandler(response == .alertFirstButtonReturn) }
+    }
+    func webView(_ webView:WKWebView,runJavaScriptTextInputPanelWithPrompt prompt:String,defaultText:String?,
+                 initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping (String?)->Void) {
+        guard let panel=siteDialogWindow(webView,frame) else {completionHandler(nil);return}
+        let alert=siteAlert(prompt)
+        let field=NSTextField(frame:NSRect(x:0,y:0,width:320,height:24))
+        field.stringValue=defaultText ?? ""
+        alert.accessoryView=field
+        alert.addButton(withTitle:t("Подтвердить"))
+        alert.addButton(withTitle:t("Отмена"))
+        alert.window.initialFirstResponder=field
+        alert.beginSheetModal(for:panel) { response in completionHandler(response == .alertFirstButtonReturn ? field.stringValue : nil) }
     }
     func respond(_ id: String, _ payload: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: [id, payload], options: []),
@@ -278,11 +369,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             guard let raw=body["url"] as? String,let origin=validOrigin(raw) else {failure(id,t("Укажите HTTPS-адрес сайта без пути."));return}
             login(id,origin)
         case "site_logout":
+            closeSitePopups()
             loginWindow?.close();loginWindow=nil;loginWeb=nil;loginStore=nil;loginOrigin=nil
             respond(id,["ok":true])
         case "site_authors":
             guard let origin=loginOrigin,loginStore != nil else {failure(id,t("Войдите в админ-панель сайта."));return}
             login(id,origin,path:"/admin/authors")
+        case "site_authors_browser":
+            guard let origin=loginOrigin,let url=URL(string:origin+"/admin/authors") else {failure(id,t("Войдите в админ-панель сайта."));return}
+            // The browser has its own session. Never export the application's cookies.
+            if NSWorkspace.shared.open(url) {respond(id,["ok":true])}
+            else {failure(id,t("Не удалось открыть сайт в браузере."))}
         case "api_sync","publish_prepare","publish_run","publish_prepare_batch","publish_batch","publish_authors":
             guard let store=loginStore,let origin=loginOrigin,let host=URL(string:origin)?.host else {failure(id,t("Войдите в админ-панель сайта."));return}
             store.httpCookieStore.getAllCookies { cookies in

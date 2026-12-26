@@ -101,6 +101,7 @@ ROWS = """Выбран неподходящий или пустой файл.|In
 МБ|MB|MB|MB
 КБ|KB|KB|KB
 Б|B|B|B
+Подтвердить|Confirm|Təsdiqlə|Onayla
 Отмена|Cancel|Ləğv et|İptal
 Продолжить|Continue|Davam et|Devam et
 Несохранённое описание|Unsaved description|Saxlanmamış təsvir|Kaydedilmemiş açıklama
@@ -604,6 +605,10 @@ PNG, PDF, DOCX и EPUB будут отправлены на сайт. До тр�
 Добавить автора|Add author|Müəllif əlavə et|Yazar ekle
 Обновить список авторов|Refresh authors|Müəllif siyahısını yenilə|Yazar listesini yenile
 Добавьте автора в окне сайта, затем обновите список авторов.|Add the author in the website window, then refresh the author list.|Sayt pəncərəsində müəllifi əlavə edin, sonra müəllif siyahısını yeniləyin.|Site penceresinde yazarı ekleyin, ardından yazar listesini yenileyin.
+В браузере|In browser|Brauzerdə|Tarayıcıda
+Добавьте автора в браузере, затем обновите список авторов.|Add the author in your browser, then refresh the author list.|Müəllifi brauzerdə əlavə edin, sonra müəllif siyahısını yeniləyin.|Yazarı tarayıcıda ekleyin, ardından yazar listesini yenileyin.
+Не удалось открыть сайт в браузере.|Could not open the website in the browser.|Saytı brauzerdə açmaq mümkün olmadı.|Site tarayıcıda açılamadı.
+Сообщение сайта|Website message|Sayt mesajı|Site mesajı
 Список авторов обновлён|Author list refreshed|Müəllif siyahısı yeniləndi|Yazar listesi yenilendi
 Ошибка публикации|Publication error|Nəşr xətası|Yayın hatası
 Сначала сопоставьте книгу с сайтом на том же языке.|First link the book to a website record in the same language.|Əvvəlcə kitabı saytda eyni dildə olan qeydlə əlaqələndirin.|Önce kitabı sitede aynı dildeki kayıtla eşleştirin.
