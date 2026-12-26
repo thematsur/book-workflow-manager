@@ -33,7 +33,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.3.11"
+APP_VERSION = "1.5.0"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -376,6 +376,75 @@ def set_root(db, p):
     db.commit()
     return str(p)
 
+def setup_folder(source):
+    if not isinstance(source,str) or not source.strip():
+        raise ManagerError("Выберите папку библиотеки.")
+    p=Path(source).expanduser().resolve(strict=True)
+    if not p.is_dir():raise ManagerError("Выберите папку библиотеки.")
+    return p
+
+def setup_inspect(source,formats=None,mode=None):
+    """Read-only layout preview; never open book contents or follow nested links."""
+    root=setup_folder(source)
+    formats=validate_formats(formats) if formats is not None else list(BASE_FORMATS)
+    extensions={ext for k in formats for ext in BASE_FORMATS.get(k,("."+k,))}
+    extensions.update(ext for group in BASE_FORMATS.values() for ext in group)
+    counts=dict(languages=0,categories=0,recognizedBooks=0,unrecognized=0,filesOutside=0)
+    samples=[]
+    empty=not any(f.name!=".DS_Store" or f.is_symlink() for f in root.iterdir())
+    if mode=="new":return dict(counts,root=str(root),empty=empty,samples=[],compatible=False,partial=False)
+    levels=children(root)
+    for lang in levels:
+        if not lang.is_dir():
+            counts["filesOutside"]+=int(lang.is_file());continue
+        counts["languages"]+=1
+        for cat in children(lang):
+            if not cat.is_dir():
+                counts["filesOutside"]+=int(cat.is_file());continue
+            counts["categories"]+=1
+            for folder in children(cat):
+                if not folder.is_dir():
+                    counts["filesOutside"]+=int(folder.is_file());continue
+                if folder.name.lower().endswith("_kc"):continue
+                if any(f.is_file() and f.suffix.lower() in extensions for f in children(folder)):
+                    counts["recognizedBooks"]+=1
+                    if len(samples)<4:samples.append(str(folder.relative_to(root)))
+                else:counts["unrecognized"]+=1
+    return dict(counts,root=str(root),empty=empty,samples=samples,
+                compatible=bool(counts["recognizedBooks"] or (counts["categories"] and not counts["unrecognized"] and not counts["filesOutside"])),
+                partial=bool(counts["unrecognized"] or counts["filesOutside"]))
+
+def setup_apply(db,args):
+    formats=validate_formats(args.get("formats"))
+    root=setup_folder(args.get("source"))
+    mode=args.get("mode")
+    created=[]
+    try:
+        if mode=="new":
+            if any(f.name!=".DS_Store" or f.is_symlink() for f in root.iterdir()):
+                raise ManagerError("Для новой библиотеки выберите пустую папку.")
+            lang=clean_name(args.get("language"),"язык")
+            cat=clean_name(args.get("category"),"категория")
+            for p in (root/lang,root/lang/cat):
+                p.mkdir();created.append(p)
+        elif mode=="existing":
+            report=setup_inspect(str(root),formats)
+            if not report["compatible"]:
+                raise ManagerError("Структура не распознана. Выберите другую папку или создайте библиотеку.")
+            if report["partial"] and args.get("acceptPartial") is not True:
+                raise ManagerError("Подтвердите подключение неполной структуры.")
+        else:raise ManagerError("Выберите способ настройки.")
+        with db:
+            put_setting(db,"root",root)
+            put_setting(db,"required_formats",json.dumps(formats))
+            put_setting(db,"setup_done","1")
+    except Exception:
+        for p in reversed(created):
+            try:p.rmdir()
+            except OSError:pass
+        raise
+    return {"root":str(root)}
+
 def root_of(db):
     s=get_setting(db,"root")
     if not s: raise ManagerError("Сначала выберите корневую папку библиотеки.")
@@ -621,7 +690,7 @@ def manual_publication(db,root,b,published):
 
 def scan(db):
     load_formats(db)
-    meta={"formats":list(FORMATS),"requiredFormats":list(REQUIRED),"integration":{"connected":bool(get_setting(db,"sync_url") or get_setting(db,"admin_url")),"name":get_setting(db,"site_name"),"adminUrl":get_setting(db,"admin_url")}}
+    meta={"setupNeeded":not bool(get_setting(db,"root") or get_setting(db,"setup_done")),"formats":list(FORMATS),"requiredFormats":list(REQUIRED),"integration":{"connected":bool(get_setting(db,"sync_url") or get_setting(db,"admin_url")),"name":get_setting(db,"site_name"),"adminUrl":get_setting(db,"admin_url")}}
     root=get_setting(db,"root")
     if not root: return {"root":"","books":[],"languages":[],"synced":get_setting(db,"last_sync"),**meta}
     root=root_of(db)
@@ -1091,7 +1160,7 @@ def thumb(path,limit=400):
     if len(data)>5*1024*1024: raise ManagerError("Не удалось создать компактный предпросмотр.")
     return "data:"+media+";base64,"+base64.b64encode(data).decode("ascii")
 
-def sync_config(db,args):
+def sync_values(db,args):
     url=str(args.get("url","")).strip().rstrip("/")
     key=str(args.get("key","")).strip()
     if not key and url==get_setting(db,"sync_url"): key=get_setting(db,"sync_key")
@@ -1107,20 +1176,36 @@ def sync_config(db,args):
             if obj.get("role")!="anon": raise ValueError()
         except Exception: raise ManagerError("Разрешён только publishable или legacy anon ключ. Не используйте service_role.")
     else: raise ManagerError("Разрешён только publishable или legacy anon ключ.")
+    return url,key,view
+
+def sync_probe(db,args):
+    url,key,view=sync_values(db,args)
+    query=urllib.parse.urlencode({"select":"id,title,author,language","limit":1})
+    req=urllib.request.Request(url+"/rest/v1/"+view+"?"+query,method="GET",headers={"apikey":key,"Accept":"application/json"})
+    if key.count(".")==2:req.add_header("Authorization","Bearer "+key)
+    with urllib.request.build_opener(NoRedirect()).open(req,timeout=20) as rep:
+        rows=json.loads(rep.read(1024*1024))
+    if not isinstance(rows,list) or len(rows)>1 or any(not isinstance(row,dict) or row.get("id") is None or not all(isinstance(row.get(k),str) for k in ("title","author","language")) for row in rows):
+        raise ManagerError("Ожидаются поля id, title, author, language.")
+    return {"hasBooks":bool(rows)}
+
+def store_sync_config(db,args,url,key,view):
     if get_setting(db,"admin_url") or (get_setting(db,"sync_url"),get_setting(db,"sync_view","published_books")) != (url,view):
         db.execute("DELETE FROM online_books")
         db.execute("UPDATE book_state SET online_id=NULL")
         put_setting(db,"last_sync","")
-    put_setting(db,"admin_url","");put_setting(db,"site_name",str(args.get("name",get_setting(db,"site_name"))).strip()[:100]);put_setting(db,"sync_url",url);put_setting(db,"sync_key",key);put_setting(db,"sync_view",view);db.commit()
+    put_setting(db,"admin_url","");put_setting(db,"site_name",str(args.get("name",get_setting(db,"site_name"))).strip()[:100]);put_setting(db,"sync_url",url);put_setting(db,"sync_key",key);put_setting(db,"sync_view",view)
+
+def sync_config(db,args):
+    url,key,view=sync_values(db,args)
+    with db:store_sync_config(db,args,url,key,view)
     return True
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,req,fp,code,msg,headers,newurl):
         raise ManagerError("Переадресация API запрещена.")
 
-def sync_remote(db):
-    url=get_setting(db,"sync_url"); key=get_setting(db,"sync_key"); view=get_setting(db,"sync_view","published_books")
-    if not url or not key: raise ManagerError("Сначала настройте подключение.")
+def fetch_sync_rows(url,key,view):
     opener=urllib.request.build_opener(NoRedirect())
     rows=[]; offset=0; ids=set()
     while True:
@@ -1141,10 +1226,27 @@ def sync_remote(db):
         offset+=len(result)
         if offset>100000: raise ManagerError("Непредвиденно большой каталог.")
     if not rows: raise ManagerError("Опубликованный каталог вернул 0 книг. Проверьте представление и права; старый результат сохранён.")
+    return rows
+
+def store_sync_rows(db,rows):
+    db.execute("DELETE FROM online_books")
+    db.executemany("INSERT INTO online_books VALUES(?,?,?,?)",rows)
+    put_setting(db,"last_sync",now())
+
+def sync_connect(db,args):
+    """Validate and download before changing any saved connection or cached records."""
+    url,key,view=sync_values(db,args)
+    rows=fetch_sync_rows(url,key,view)
     with db:
-        db.execute("DELETE FROM online_books")
-        db.executemany("INSERT INTO online_books VALUES(?,?,?,?)",rows)
-        put_setting(db,"last_sync",now())
+        store_sync_config(db,args,url,key,view)
+        store_sync_rows(db,rows)
+    return {"count":len(rows),"synced":get_setting(db,"last_sync")}
+
+def sync_remote(db):
+    url=get_setting(db,"sync_url"); key=get_setting(db,"sync_key"); view=get_setting(db,"sync_view","published_books")
+    if not url or not key: raise ManagerError("Сначала настройте подключение.")
+    rows=fetch_sync_rows(url,key,view)
+    with db:store_sync_rows(db,rows)
     return {"count":len(rows),"synced":get_setting(db,"last_sync")}
 
 def journal(db, label, old="", new="", stamp=""):
@@ -2379,6 +2481,13 @@ def dispatch(db,a):
         from updater import check_update, prepare_update
         return check_update() if action=="check_update" else prepare_update(a,Path(db.execute("PRAGMA database_list").fetchone()[2]).parent)
 
+    if action=="setup_inspect":return setup_inspect(a.get("source"),a.get("formats"),a.get("mode"))
+    if action=="setup_apply":return setup_apply(db,a)
+    if action=="setup_skip":
+        with db:put_setting(db,"setup_done","1")
+        return {}
+    if action=="sync_probe":return sync_probe(db,a)
+    if action=="sync_connect":return sync_connect(db,a)
     if action=="set_root": return {"root":set_root(db,a["source"])}
     if action=="scan": return scan(db)
     if action in ("author_merge_plan","author_merge"):return author_merge(db,a,action=="author_merge")

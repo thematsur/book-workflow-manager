@@ -125,6 +125,68 @@ class TestManager(unittest.TestCase):
     def find(self,folder=None):
         folder=folder or self.a
         return next(b for b in m.scan(self.db)["books"] if unicodedata.normalize("NFC",b["path"])==unicodedata.normalize("NFC",str(folder.relative_to(self.root))))
+    def test_setup_existing_readonly_and_partial(self):
+        original=sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*"))
+        before=dict(self.db.execute("SELECT key,value FROM settings"))
+        result=m.dispatch(self.db,{"action":"setup_inspect","source":str(self.root)})
+        sys.path.insert(0,str(p.parent))
+        try:self.assertEqual(m.localized_result(result,"en")["recognizedBooks"],2)
+        finally:sys.path.pop(0)
+        self.assertTrue(result["compatible"]);self.assertEqual(result["recognizedBooks"],2)
+        self.assertEqual(before,dict(self.db.execute("SELECT key,value FROM settings")))
+        self.assertEqual(original,sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*")))
+        self.assertFalse(m.scan(self.db)["setupNeeded"])
+        extra=self.root/"loose.pdf";extra.write_bytes(b"loose")
+        result=m.setup_inspect(str(self.root));self.assertTrue(result["partial"])
+        args={"mode":"existing","source":str(self.root),"formats":["pdf"]}
+        with self.assertRaises(m.ManagerError):m.setup_apply(self.db,args)
+        self.assertEqual(before,dict(self.db.execute("SELECT key,value FROM settings")))
+        args["acceptPartial"]=True;m.setup_apply(self.db,args)
+        self.assertEqual(extra.read_bytes(),b"loose")
+        self.assertEqual(m.scan(self.db)["requiredFormats"],["pdf"])
+    def test_setup_new_and_skip(self):
+        db=m.catalog_state(self.base/"newdb");folder=self.base/"New Library";folder.mkdir()
+        try:
+            self.assertTrue(m.scan(db)["setupNeeded"])
+            m.dispatch(db,{"action":"setup_skip"});self.assertFalse(m.scan(db)["setupNeeded"])
+            self.assertFalse(m.scan(db)["root"])
+            args={"mode":"new","source":str(folder),"formats":["pdf"],"language":"English","category":"General"}
+            bad=folder/"my-file.pdf";bad.write_bytes(b"data")
+            with self.assertRaises(m.ManagerError):m.setup_apply(db,args)
+            self.assertFalse(m.scan(db)["root"]);self.assertEqual(bad.read_bytes(),b"data");bad.unlink()
+            with self.assertRaises(m.ManagerError):m.setup_apply(db,{**args,"category":"../bad"})
+            self.assertEqual(list(folder.iterdir()),[])
+            m.setup_apply(db,args);self.assertTrue((folder/"English"/"General").is_dir())
+            self.assertEqual(m.scan(db)["requiredFormats"],["pdf"])
+            self.assertFalse(m.scan(db)["setupNeeded"])
+        finally:db.close()
+    def test_setup_wrong_depth_and_custom_formats(self):
+        root=self.base/"Wrong";(root/"English"/"History"/"books"/"Book").mkdir(parents=True)
+        (root/"English"/"History"/"books"/"Book"/"a.pdf").write_bytes(b"a")
+        self.assertFalse(m.setup_inspect(str(root))["compatible"])
+        p=root/"English"/"History"/"New Book";p.mkdir();(p/"a.mobi").write_bytes(b"mobi")
+        r=m.setup_inspect(str(root),["mobi"]);self.assertTrue(r["compatible"]);self.assertEqual(r["recognizedBooks"],1)
+        (root/"English"/"History"/"link").symlink_to(self.a,target_is_directory=True)
+        self.assertEqual(m.setup_inspect(str(root),["mobi"])["recognizedBooks"],1)
+    def test_setup_supabase_probe_is_readonly(self):
+        import contextlib
+        state=dict(self.db.execute("SELECT key,value FROM settings"))
+        class Opener:
+            def __init__(self,rows):self.rows=rows
+            def open(self,req,timeout):
+                self.req=req;return contextlib.closing(io.BytesIO(json.dumps(self.rows).encode()))
+        args={"url":"https://project.supabase.co","key":"sb_publishable_example","view":"published_books"}
+        op=Opener([{"id":"a","title":"Book","author":"","language":"en"}])
+        with patch.object(m.urllib.request,"build_opener",return_value=op):
+            self.assertTrue(m.sync_probe(self.db,args)["hasBooks"])
+        self.assertEqual(op.req.method,"GET");self.assertIn("limit=1",op.req.full_url)
+        self.assertEqual(state,dict(self.db.execute("SELECT key,value FROM settings")))
+        with patch.object(m.urllib.request,"build_opener",return_value=Opener([])):
+            self.assertFalse(m.sync_probe(self.db,args)["hasBooks"])
+        with patch.object(m.urllib.request,"build_opener",return_value=Opener([{"id":"a"}])):
+            with self.assertRaises(m.ManagerError):m.sync_probe(self.db,args)
+        self.assertEqual(state,dict(self.db.execute("SELECT key,value FROM settings")))
+
     def test_mockup_template_and_safe_creation(self):
         template=self.base/"Template.psd";make_mockup_psd(template);original=template.read_bytes()
         self.assertFalse(m.mockup_settings(self.db)["configured"])
@@ -830,6 +892,15 @@ class TestManager(unittest.TestCase):
         with patch.object(m.urllib.request,"build_opener",return_value=Opener([[]])):
             with self.assertRaises(m.ManagerError):m.sync_remote(self.db)
         self.assertEqual(self.find()["online"]["status"],"published")
+        old=dict(self.db.execute("SELECT key,value FROM settings"))
+        args={"url":"https://other.supabase.co","key":"sb_publishable_other","view":"books"}
+        with patch.object(m.urllib.request,"build_opener",return_value=Opener([rows[0],[{"id":"bad"}]])):
+            with self.assertRaises(m.ManagerError):m.sync_connect(self.db,args)
+        self.assertEqual(old,dict(self.db.execute("SELECT key,value FROM settings")))
+        self.assertEqual(self.find()["online"]["status"],"published")
+        with patch.object(m.urllib.request,"build_opener",return_value=Opener(rows)):
+            self.assertEqual(m.sync_connect(self.db,args)["count"],1)
+        self.assertEqual(m.get_setting(self.db,"sync_url"),args["url"])
 
     def test_journal_undo_and_revision_guard(self):
         old=self.find()["path"]

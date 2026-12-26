@@ -1,7 +1,7 @@
 /* Test the real UI's pure filtering, progress and status logic without a browser. */
 const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict"),path=require("node:path");
 let src=fs.readFileSync(fs.existsSync(path.resolve(__dirname,"../Source/index.html"))?path.resolve(__dirname,"../Source/index.html"):path.resolve(__dirname,"index.html"),"utf8").match(/<script>([\s\S]+)<\/script>/)[1];
-const mark='$("choose-root").onclick=chooseRoot;';
+const mark='$("choose-root").onclick=()=>data.root?chooseRoot():setupWizard();';
 assert(src.includes(mark));
 src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,pLabel,manualBadge,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed,canMakeMockup,canEditMockup,publicationMatch,publicationCategoryMatch,batchPublicationProgress,splitAuthors};return;'+mark);
 const ctx={window:{},document:{getElementById:()=>({})}};vm.createContext(ctx);vm.runInContext(src,ctx);const c=ctx.logic;

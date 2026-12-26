@@ -167,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         command(site,"Опубликовать выбранные","publish-selected")
         command(site,"Открыть админ-панель","site-open")
         let settings=submenu(t("Настройки"))
+        command(settings,"Мастер настройки","setup")
         command(settings,"Выбрать папку библиотеки","choose","o")
         command(settings,"Интеграции","integrations")
         command(settings,"Обязательные форматы","formats")
@@ -422,6 +423,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             respond(id,["ok":true])
             buildMenu()
             loadPage()
+        case "choose_setup_folder":
+            let panel=NSOpenPanel()
+            panel.title=t("Выберите папку библиотеки")
+            panel.canChooseDirectories=true; panel.canChooseFiles=false; panel.allowsMultipleSelection=false
+            panel.canCreateDirectories=true
+            if panel.runModal() == .OK, let url=panel.url {
+                respond(id,["ok":true,"source":url.path])
+            } else { respond(id,["ok":true,"cancelled":true]) }
         case "choose_root":
             let panel=NSOpenPanel()
             panel.title=t("Выберите общую папку с папками языков")

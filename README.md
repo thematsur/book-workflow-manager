@@ -4,11 +4,11 @@
   <p><strong>Your books. Your folders. One organized workflow.</strong></p>
   <p>A free, open-source, local-first macOS book library manager for organizing PDF, DOCX and EPUB collections, preparing book files and tracking publication.</p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.4.0-28634e" alt="Version 1.4.0">
+    <img src="https://img.shields.io/badge/version-1.5.0-28634e" alt="Version 1.5.0">
     <img src="https://img.shields.io/badge/macOS-Intel%20%26%20Apple%20silicon-222222" alt="macOS Intel and Apple silicon">
     <img src="https://img.shields.io/badge/license-MIT-28634e" alt="MIT license">
   </p>
-  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/44a5b3d0cd7c679a8113830ba332d2ad014f3c87.zip">Download stable source ZIP</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
+  <p><b><a href="https://github.com/thematsur/book-workflow-manager/releases/tag/v1.5.0">Download version 1.5.0</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
 </div>
 
 ## What it does
@@ -67,7 +67,7 @@ The application uses the pattern **Library → Language → Category → Book fo
 
 ### Install from GitHub
 
-1. [Download the stable source ZIP](https://github.com/thematsur/book-workflow-manager/archive/44a5b3d0cd7c679a8113830ba332d2ad014f3c87.zip) and extract it.
+1. [Download the 1.5.0 source ZIP from Releases](https://github.com/thematsur/book-workflow-manager/releases/tag/v1.5.0) and extract it.
 2. Open Terminal, type `cd ` (including the space), drag the extracted folder into the Terminal window, then press Return.
 3. Run:
 
@@ -85,15 +85,17 @@ cd book-workflow-manager
 bash Install.command
 ```
 
-The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The stable version is **1.4.0**.
+The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The current release is **1.5.0**. Download the source archive or update from the application menu.
 
 ### First use
 
-1. Choose the root folder containing your language folders. For a new collection, create an empty folder and select it.
-2. Set required formats in **Settings → Required formats**.
+1. On first launch, choose the interface language and select an existing library or a new empty folder. The setup assistant previews recognized book folders without opening the books or moving files.
+2. Set required formats and review the library before saving. The assistant is also available under **Settings → Setup assistant**.
 3. Use **+ Book** to add one or more prepared files, then review detected titles and authors before saving. This action moves files into the book folder.
 4. Open a book's card to check files, prepare missing assets or edit metadata.
 5. Use table filters, column headers and the right-click menu for batch actions.
+
+A new library defaults to PDF alone; you may add DOCX, EPUB, covers, descriptions and custom extensions. Upgrading an already configured library does not display the assistant automatically or change its settings.
 
 To see an illustrative web preview using fictional books, open `index.html` locally in a browser (or `Source/index.html` in a packaged source tree). File changes require the native macOS app.
 
@@ -111,7 +113,7 @@ Local catalog tools work without a website, Supabase or Vercel.
 | Supabase | Read-only comparison with published books | HTTPS project URL, publishable/legacy anon key, a readable view |
 | Compatible website API (beta) | Website login, catalog sync, uploading book files and covers | Administrator access to an implementation of the supported API |
 
-For Supabase, a view must expose `id`, `title`, `author` and `language`, with correct read permissions for published books. Never use a `service_role` or secret key in a desktop app.
+For Supabase, a view must expose `id`, `title`, `author` and `language`, with correct read permissions for published books. Never use a `service_role` or secret key in a desktop app. Connection settings and the synchronized catalog are saved together only after a successful, nonempty read; a failed test preserves the old connection and catalog. An empty view is not treated as proof that all local books are unpublished.
 
 For publication, your site needs compatible API routes and response formats for `/api/books`, `/api/authors`, `/api/categories` and file/cover presigned uploads and completion. The integration is not a universal plugin for every CMS: WordPress, custom websites and unrelated Supabase projects may need an adapter. In **Settings → Integrations**, enter the canonical HTTPS site origin, log in through the isolated admin window, and synchronize. See the [detailed API notes](https://github.com/thematsur/book-workflow-manager/blob/44a5b3d0cd7c679a8113830ba332d2ad014f3c87/README.md#experimental-website-api-adapter).
 
@@ -122,6 +124,14 @@ For publication, your site needs compatible API routes and response formats for 
 - Catalog settings and metadata are stored separately from your books in the app support directory.
 - Online access is optional. The website login session is held only until the app exits. Publication sends selected metadata and files to the configured website.
 - Review author matches and possible duplicate publications before accepting them. File validation is structural, not a guarantee of complete file integrity.
+
+## New in 1.5.0
+
+- Guided setup for a first-time installation: language, library folder preview, required formats and optional website connection.
+- Create a new library in an empty folder without altering existing book files.
+- Review incomplete folder layouts before connecting them.
+- Atomic read-only Supabase connection check; previous working connection is preserved if the test fails.
+- Existing configured catalogs retain their settings.
 
 ## Development
 
@@ -147,6 +157,10 @@ In a packaged source tree, use the same test files under `Tests/`. Native integr
 
 ## License and feedback
 
-MIT license — see [LICENSE](LICENSE). Suggestions and bug reports are welcome in [GitHub Issues](https://github.com/thematsur/book-workflow-manager/issues). Please omit private book files and credentials from bug reports.
+The application code and original project documentation are provided under the [MIT License](LICENSE). This does not grant any rights to third-party books, translations, cover images, mockup templates, fonts, dictionaries or other materials you process. Use, convert, upload and distribute only material you own, have permission to use, or may lawfully use under applicable public-domain rules or exceptions. A book available online is not necessarily in the public domain.
+
+Microsoft Word and LibreOffice, when installed separately, are external tools governed by their own terms and licenses. No affiliation with their developers or with any supported website is implied. The application does not include a publisher's catalog or credentials. Before reporting issues, remove personal information, private book content and access tokens from logs or screenshots. For copyright and security concerns, use the repository's issue tracker to request a private contact without including sensitive details.
+
+Suggestions and bug reports are welcome in [GitHub Issues](https://github.com/thematsur/book-workflow-manager/issues). Please omit private book files and credentials from bug reports.
 
 If the project is useful, consider starring the repository.

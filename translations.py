@@ -683,6 +683,53 @@ Word не завершил преобразование. Операция ост
 Не обработано|Not processed|Emal edilməyib|İşlenmedi
 Ошибок|Errors|Xətalar|Hatalar
 
+Мастер настройки|Setup assistant|Quraşdırma köməkçisi|Kurulum sihirbazı
+Мастер настройки · Библиотека|Setup · Library|Quraşdırma · Kitabxana|Kurulum · Kütüphane
+Мастер настройки · Форматы|Setup · Formats|Quraşdırma · Formatlar|Kurulum · Biçimler
+Мастер настройки · Подтверждение|Setup · Review|Quraşdırma · Təsdiq|Kurulum · Onay
+Добро пожаловать в Book Workflow Manager|Welcome to Book Workflow Manager|Book Workflow Manager-ə xoş gəlmisiniz|Book Workflow Manager uygulamasına hoş geldiniz
+Ваша библиотека — ваши файлы.|Your library, your files.|Kitabxananız, fayllarınız.|Kütüphaneniz, dosyalarınız.
+Настройте каталог за несколько шагов. Подключение сайта необязательно.|Set up your catalog in a few steps. Website connection is optional.|Kataloqu bir neçə addımda qurun. Sayta qoşulmaq vacib deyil.|Kataloğunuzu birkaç adımda kurun. Site bağlantısı isteğe bağlıdır.
+Пример структуры библиотеки|Example library structure|Kitabxana quruluşu nümunəsi|Örnek kütüphane yapısı
+Имена папок языков и категорий могут быть вашими. Файлы остаются на диске.|Use your own language and category folder names. Files stay on disk.|Dil və kateqoriya qovluqlarına öz adlarınızı verin. Fayllar diskdə qalır.|Dil ve kategori klasörlerine kendi adlarınızı verin. Dosyalar diskte kalır.
+Позже|Later|Sonra|Daha sonra
+Начать настройку|Get started|Quraşdırmaya başla|Kuruluma başla
+Выберите существующую библиотеку или создайте новую в пустой папке.|Connect an existing library or create a new one in an empty folder.|Mövcud kitabxananı qoşun və ya boş qovluqda yenisini yaradın.|Mevcut kütüphaneyi bağlayın veya boş bir klasörde yenisini oluşturun.
+Существующая библиотека|Existing library|Mövcud kitabxana|Mevcut kütüphane
+Проверить структуру папок без изменений.|Check the folder structure without modifying it.|Qovluq quruluşunu dəyişmədən yoxlayın.|Klasör yapısını değiştirmeden kontrol edin.
+Новая библиотека|New library|Yeni kitabxana|Yeni kütüphane
+Создать язык и категорию в пустой папке.|Create a language and category in an empty folder.|Boş qovluqda dil və kateqoriya yaradın.|Boş klasörde dil ve kategori oluşturun.
+Выберите папку библиотеки|Choose a library folder|Kitabxana qovluğunu seçin|Kütüphane klasörünü seçin
+Язык книг|Book language|Kitabların dili|Kitap dili
+Вы можете добавить другие языки и категории позже. Разрозненные файлы добавляются через «+ Книга».|Add more languages and categories later. Use the add-book button for individual files.|Digər dilləri və kateqoriyaları sonra əlavə edin. Ayrı-ayrı fayllar üçün kitab əlavə etmə düyməsindən istifadə edin.|Diğer dilleri ve kategorileri sonra ekleyin. Tek tek dosyalar için kitap ekleme düğmesini kullanın.
+Укажите язык и категорию|Enter a language and category|Dil və kateqoriyanı göstərin|Dil ve kategori girin
+Отметьте файлы, которые должны быть у готовой книги. Другие поддерживаемые файлы тоже будут видны в карточке.|Select the files a ready book must have. Other supported files will also appear in its details.|Hazır kitab üçün vacib faylları seçin. Digər dəstəklənən fayllar da kartda görünəcək.|Hazır bir kitapta bulunması gereken dosyaları seçin. Diğer desteklenen dosyalar da kartta görünecek.
+Форматы можно изменить в настройках в любое время.|Change required formats in Settings at any time.|Formatları istənilən vaxt parametrlərdə dəyişə bilərsiniz.|Biçimleri istediğiniz zaman Ayarlar bölümünden değiştirebilirsiniz.
+Проверить папку|Check folder|Qovluğu yoxla|Klasörü kontrol et
+Выберите хотя бы один обязательный формат|Choose at least one required format|Ən azı bir vacib format seçin|En az bir zorunlu biçim seçin
+Будут созданы только две папки. Книги можно добавить после настройки.|Only two folders will be created. Add your books after setup.|Yalnız iki qovluq yaradılacaq. Kitabları quraşdırmadan sonra əlavə edin.|Yalnızca iki klasör oluşturulacak. Kurulumdan sonra kitapları ekleyin.
+Распознано книг|Books recognized|Tanınan kitablar|Tanınan kitaplar
+Языки|Languages|Dillər|Diller
+Категории|Categories|Kateqoriyalar|Kategoriler
+Для новой библиотеки выберите пустую папку.|Choose an empty folder for a new library.|Yeni kitabxana üçün boş qovluq seçin.|Yeni kütüphane için boş bir klasör seçin.
+Структура не распознана. Выберите другую папку или создайте библиотеку.|Folder structure not recognized. Choose another folder or create a library.|Qovluq quruluşu tanınmadı. Başqa qovluq seçin və ya kitabxana yaradın.|Klasör yapısı tanınmadı. Başka bir klasör seçin veya kütüphane oluşturun.
+Не распознаны папки|Unrecognized folders|Tanınmayan qovluqlar|Tanınmayan klasörler
+Файлы вне структуры|Files outside the structure|Quruluşdan kənar fayllar|Yapı dışındaki dosyalar
+Подключить распознанную часть. Остальные файлы останутся без изменений.|Connect the recognized part. Unrecognized files will remain untouched.|Tanınan hissəni qoşun. Digər fayllar dəyişməyəcək.|Tanınan bölümü bağla. Diğer dosyalar değiştirilmeyecek.
+Подтвердите подключение неполной структуры.|Confirm the partial folder structure.|Natamam quruluşu qoşmağı təsdiqləyin.|Eksik klasör yapısını onaylayın.
+Выберите способ настройки.|Choose a setup method.|Quraşdırma üsulunu seçin.|Kurulum yöntemini seçin.
+Подключение сайта|Website connection|Sayt bağlantısı|Site bağlantısı
+Сохранить текущее подключение|Keep current connection|Cari bağlantını saxla|Mevcut bağlantıyı koru
+Не подключать сайт|No website connection|Sayta qoşulma|Site bağlantısı yok
+Supabase — только сверка каталога|Supabase — read-only catalog matching|Supabase — yalnız kataloqun tutuşdurulması|Supabase — yalnızca katalog karşılaştırma
+Совместимый API — публикация книг|Compatible API — publish books|Uyğun API — kitabları yayımla|Uyumlu API — kitap yayımlama
+Сайт можно подключить позже. Публикация доступна только через совместимый API.|Connect a website later. Publishing requires a compatible API.|Saytı sonra qoşa bilərsiniz. Yayım üçün uyğun API tələb olunur.|Siteyi daha sonra bağlayabilirsiniz. Yayımlama uyumlu API gerektirir.
+Сохранить и начать|Save and start|Saxla və başla|Kaydet ve başla
+Поддерживается только сайт с совместимыми API книг, авторов, категорий и загрузки файлов. Одного адреса произвольного сайта недостаточно.|Only sites with compatible books, authors, categories and upload APIs are supported. An arbitrary website URL is not sufficient.|Yalnız kitab, müəllif, kateqoriya və fayl yükləmə API-ləri uyğun olan saytlar dəstəklənir. Təkcə sayt ünvanı kifayət etmir.|Yalnızca kitap, yazar, kategori ve dosya yükleme API hizmetleri uyumlu siteler desteklenir. Tek başına site adresi yeterli değildir.
+В Supabase откройте настройки проекта, скопируйте Project URL и publishable key. Представление должно разрешать чтение опубликованных книг.|In Supabase project settings, copy the Project URL and publishable key. The view must allow reading published books.|Supabase layihə parametrlərində Project URL və publishable key-i kopyalayın. Görünüş yayımlanmış kitabların oxunmasına icazə verməlidir.|Supabase proje ayarlarında Project URL ve publishable key değerlerini kopyalayın. Görünüm yayımlanmış kitapların okunmasına izin vermelidir.
+Подключение доступно, но каталог пуст. Проверьте права или добавьте книги.|Connection available, but the catalog is empty. Check permissions or add books.|Bağlantı mövcuddur, lakin kataloq boşdur. İcazələri yoxlayın və ya kitab əlavə edin.|Bağlantı kullanılabilir ancak katalog boş. İzinleri kontrol edin veya kitap ekleyin.
+
+Проверка подключения…|Checking connection…|Bağlantı yoxlanılır…|Bağlantı kontrol ediliyor…
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

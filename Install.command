@@ -14,7 +14,7 @@ trap 'code=$?; if [[ $code != 0 ]]; then echo "Установка не заве�
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "Этот установщик предназначен для macOS."; exit 1
 fi
-echo "Book Workflow Manager 1.4.0 — установка"
+echo "Book Workflow Manager 1.5.0 — установка"
 if ! /usr/bin/xcode-select -p >/dev/null 2>&1 || ! /usr/bin/xcrun --find swiftc >/dev/null 2>&1; then
   echo "Для одноразовой сборки нужны бесплатные Apple Command Line Tools."
   echo "Установите их в системном окне, затем повторно запустите Install.command."
@@ -48,6 +48,34 @@ APP="$BUILD/Book Workflow Manager.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$SRC/Info.plist" "$APP/Contents/Info.plist"
 cp "$SRC/manager.py" "$SRC/updater.py" "$SRC/translations.py" "$APP/Contents/Resources/"
+# Keep the MIT notice with installed copies, including updates staged by older versions.
+if [[ -f "$ROOT/LICENSE" ]]; then
+  cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
+else
+  cat > "$APP/Contents/Resources/LICENSE" <<'BWM_MIT_LICENSE'
+MIT License
+
+Copyright (c) 2026 Book Workflow Manager contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+BWM_MIT_LICENSE
+fi
 "$PYTHON" -B "$SRC/translations.py" "$SRC/index.html" "$APP/Contents/Resources"
 printf '%s\n' "$PYTHON" > "$APP/Contents/Resources/python-path.txt"
 echo "Проверка модуля каталога..."
