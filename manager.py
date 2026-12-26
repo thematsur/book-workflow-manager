@@ -337,7 +337,7 @@ def book_record(root, folder, deep=False,cache=None):
             "title":title,"author":author,"language":lang,"languageCode":lang_code(lang),
             "category":cat,"files":files,"alternatives":alternatives,"warnings":[d["message"] for d in diagnostics],"diagnostics":diagnostics,
             "present":present,"total":len(REQUIRED),"completedSteps":completed,"totalSteps":steps,"ready":completed==steps,
-            "progress":int(100*completed/steps+0.5),"modified":st.st_mtime,"epubCheck":checked}
+            "progress":int(100*completed/steps+0.5),"created":getattr(st,"st_birthtime",0),"modified":st.st_mtime,"epubCheck":checked}
 
 def catalog_state(data_dir):
     data_dir.mkdir(parents=True,exist_ok=True)
@@ -485,6 +485,10 @@ def online_index(db):
         if author:by_author.setdefault((language,author),[]).append(r)
     return by_id,by_title,by_loose,by_author
 
+def category_key(value):
+    """Treat only slash/colon folder-safe spelling and spacing as equivalent."""
+    return re.sub(r"\s*[:/]\s*", "/", author_name(value))
+
 def online_differences(b,remote):
     metadata=remote.get("metadata",{})
     changes=[]
@@ -495,7 +499,8 @@ def online_differences(b,remote):
         local_names=effective_authors(split_authors(b["author"]))
         remote_names=effective_authors(remote_author_names(remote))
         different("author",join_authors(local_names),join_authors(remote_names))
-    if metadata.get("category"):different("category",b["category"],metadata["category"])
+    if metadata.get("category") and category_key(b["category"])!=category_key(metadata["category"]):
+        changes.append({"field":"category","local":b["category"],"site":metadata["category"]})
     if lang_code(remote["language"])!=b["languageCode"]:different("language",b["languageCode"],remote["language"])
     if "formats" in metadata:
         for k in ("pdf","docx","epub"):
@@ -540,8 +545,8 @@ def online_reconcile(db,root,folder,b,a,apply=False):
     if "authors" not in meta and remote["author"] and comparable_author(split_authors(remote["author"]))!=comparable_author(split_authors(b["author"])):
         raise ManagerError("Сайт не вернул полный список авторов. Измените сведения вручную.")
     parent=folder.parent
-    if meta.get("category") and author_name(meta["category"])!=author_name(b["category"]):
-        matches=[p for p in subdirs(folder.parent.parent) if author_name(p.name)==author_name(meta["category"])]
+    if meta.get("category") and category_key(meta["category"])!=category_key(b["category"]):
+        matches=[p for p in subdirs(folder.parent.parent) if category_key(p.name)==category_key(meta["category"])]
         if len(matches)!=1:raise ManagerError("Категория сайта не найдена в библиотеке. Выберите категорию вручную.")
         parent=matches[0]
     if any(len(ps)>1 for ps in file_matches(folder).values()):

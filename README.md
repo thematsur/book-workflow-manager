@@ -4,7 +4,7 @@
 
 A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
 
-**Version 1.3.13** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+**Version 1.4.0** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
 
 ## Install (once)
 
@@ -22,7 +22,7 @@ Alternatively, download the source ZIP from GitHub, extract once, and open `Inst
 
 ## Online updates
 
-In the app, choose **Help → Check for updates** (or Book Workflow Manager → Check for updates). When a later version is available, confirm the installation. The app downloads only the release manifest's fixed set of files from the pinned Git commit, verifies SHA-256 checksums, and opens the installer. The app closes and the installer builds, tests, replaces the previous app, and relaunches it. No manual archive extraction is required for later updates. The GitHub repository is the trusted update source; checksum verification is not a separate cryptographic signature. Updating requires Internet, Command Line Tools and Python.
+In the app, choose **Book Workflow Manager → Check for updates**. When a later version is available, confirm the installation. The app downloads only the release manifest's fixed set of files from the pinned Git commit, verifies SHA-256 checksums, and opens the installer. The app closes and the installer builds, tests, replaces the previous app, and relaunches it. No manual archive extraction is required for later updates. The GitHub repository is the trusted update source; checksum verification is not a separate cryptographic signature. Updating requires Internet, Command Line Tools and Python.
 
 ## Your library
 
@@ -58,7 +58,7 @@ The backend and JavaScript logic can be tested independently of macOS. Visual an
 
 ## Установка и обновления
 
-Один раз установите программу командой выше или запустите Install.command. После этого для новых версий используйте «Помощь → Проверить обновления» в системной строке меню macOS. Каталог и исходные книги остаются на своих местах. Для подключения к сайту используйте «Настройки → Интеграции»; требуется доступное представление Supabase с полями id, title, author, language и только publishable/anon ключ. Для совместимого API сайта предусмотрена экспериментальная публикация через отдельное окно входа.
+Один раз установите программу командой выше или запустите Install.command. После этого для новых версий используйте «Book Workflow Manager → Проверить обновления» в системной строке меню macOS. Каталог и исходные книги остаются на своих местах. Для подключения к сайту используйте «Настройки → Интеграции»; требуется доступное представление Supabase с полями id, title, author, language и только publishable/anon ключ. Для совместимого API сайта предусмотрена экспериментальная публикация через отдельное окно входа.
 
 MIT license. See LICENSE.
 
@@ -93,7 +93,7 @@ File validation is structural, not a full-render check. Batch operations report 
 
 ### Experimental website API adapter
 
-Use Settings → Integrations, enter the canonical HTTPS site origin (including www if required), and sign in in the separate admin window. The WebView has no local filesystem bridge. Close the login window after signing in and choose Catalog → Synchronize. The session is ephemeral; login is required on a new launch. No passwords or session cookies are written to the catalog. Only same-origin HTTPS admin pages are allowed; cross-origin SSO is not supported.
+Use Settings → Integrations, enter the canonical HTTPS site origin (including www if required), and sign in in the separate admin window. The WebView has no local filesystem bridge. Close the login window after signing in and choose Website → Sync with website. The session is ephemeral; login is required on a new launch. No passwords or session cookies are written to the catalog. Only same-origin HTTPS admin pages are allowed; cross-origin SSO is not supported.
 
 This adapter is intended for websites with compatible `/api/books`, `/api/authors`, `/api/categories`, `/api/books/{id}/cover/{presign,complete}` and `/api/books/{id}/files/{presign,complete}` routes. It uses the confirmed upload payloads and R2 signed PUT URLs returned by the website, never stored credentials. The author/category and paginated catalog response shapes must be verified on the actual installation. If the returned data is unexpected, the operation stops; the previous catalog remains intact.
 
@@ -134,6 +134,14 @@ Backend and JavaScript tests use local fixtures and simulated API replies only. 
 
 - Restored the Create PDF action in the missing PDF row of the book card.
 - Create a PNG website mockup from a JPG cover directly in the book card or from the selected books’ context menu. Import a compatible 8-bit RGB PSD once via Settings → Mockup template. The template must contain separate named Background, Shadows, Cover and Highlights layers with a flat front cover; complex PSD effects are not reproduced. The cover is stretched to the template dimensions. The extracted layers stay local. Automatic creation never overwrites existing PNGs. For manual edits, select Edit mockup in the PNG row; the editor previews the real composition, lets you stretch width and height, fit the full cover without cropping, drag or offset its placement, and reset to automatic sizing. Save replaces the current PNG only after checking its revision and retains the previous PNG as a hidden backup. Source JPGs are never changed.
+
+## What is new in 1.4.0
+
+- Compact catalog navigation: the website queue is the ready, confirmed-not-found subset; recent readiness, manual publication and other states are available as filters/sorting. A manual publication mark remains distinct from confirmed website status.
+- Compact toolbar with independent local refresh and site synchronization, collapsible filters, sortable columns, persistent sorting, hideable/resizable side panels, and window frame autosave. Folder creation date uses macOS folder birth time (not the download or publication date).
+- Author dialog layout fixes, file action menus and safe description save/discard/cancel before changing books. Creation, conversion and publication safeguards are unchanged.
+- Category comparison treats slash/colon spellings and their surrounding whitespace as equivalent. Real category differences still require reconciliation, and ambiguous category mappings are not selected automatically.
+- No website changes or native Word operations are performed by the interface upgrade itself.
 
 ## What is new in 1.3.13
 

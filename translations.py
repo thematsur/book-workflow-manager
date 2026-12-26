@@ -659,6 +659,30 @@ Word не подтвердил закрытие временного докум�
 Word не завершил преобразование. Операция остановлена. Исходник сохранён. Проверьте окна Word.|Word did not complete conversion. Batch stopped. Original preserved. Check Word windows.|Word çevirməni tamamlamadı. Əməliyyat dayandırıldı. Əsl fayl saxlanıldı. Word pəncərələrini yoxlayın.|Word dönüştürmeyi tamamlamadı. İşlem durduruldu. Orijinal korundu. Word pencerelerini kontrol edin.
 Не удалось проверить созданный файл.|Could not verify the generated file.|Yaradılmış faylı yoxlamaq mümkün olmadı.|Oluşturulan dosya doğrulanamadı.
 
+Опубликовано · сверить|Published · review|Dərc edilib · yoxla|Yayınlandı · kontrol et
+Неопубликованные|Unpublished|Dərc edilməyib|Yayınlanmamış
+Неопубликовано|Unpublished|Dərc edilməyib|Yayınlanmadı
+Не найдены на сайте|Not found on website|Saytda tapılmayıb|Sitede bulunamadı
+Вид|View|Görünüş|Görünüm
+Показать или скрыть боковую панель|Toggle sidebar|Yan paneli göstər və ya gizlət|Kenar çubuğunu göster veya gizle
+Показать или скрыть карточку книги|Toggle book details|Kitab məlumatlarını göstər və ya gizlət|Kitap ayrıntılarını göster veya gizle
+Обновить локальный каталог|Refresh local catalog|Yerli kataloqu yenilə|Yerel kataloğu yenile
+Синхронизировать с сайтом|Sync with website|Saytla sinxronlaşdır|Siteyle eşitle
+Фильтры|Filters|Filtrlər|Filtreler
+Состояние книги|Book status|Kitabın vəziyyəti|Kitap durumu
+Все состояния|All statuses|Bütün vəziyyətlər|Tüm durumlar
+По языку|By language|Dilə görə|Dile göre
+Последние добавленные|Recently added|Son əlavə edilənlər|Son eklenenler
+По дате готовности|By completion date|Hazırlıq tarixinə görə|Tamamlanma tarihine göre
+По статусу сайта|By website status|Saytdakı vəziyyətə görə|Site durumuna göre
+Сохранить изменения описания перед продолжением?|Save description changes before continuing?|Davam etməzdən əvvəl təsvir dəyişikliklərini saxlamaq istəyirsiniz?|Devam etmeden önce açıklama değişiklikleri kaydedilsin mi?
+Не сохранять|Discard|Saxlama|Kaydetme
+Действия с файлом|File actions|Fayl əməliyyatları|Dosya işlemleri
+Проверить файлы|Check files|Faylları yoxla|Dosyaları kontrol et
+Открыть админ-панель|Open admin panel|İdarəetmə panelini aç|Yönetim panelini aç
+Не обработано|Not processed|Emal edilməyib|İşlenmedi
+Ошибок|Errors|Xətalar|Hatalar
+
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

@@ -3,7 +3,7 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 let src=fs.readFileSync(fs.existsSync(path.resolve(__dirname,"../Source/index.html"))?path.resolve(__dirname,"../Source/index.html"):path.resolve(__dirname,"index.html"),"utf8").match(/<script>([\s\S]+)<\/script>/)[1];
 const mark='$("choose-root").onclick=chooseRoot;';
 assert(src.includes(mark));
-src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed,canMakeMockup,canEditMockup,publicationMatch,batchPublicationProgress,splitAuthors};return;'+mark);
+src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,pLabel,manualBadge,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed,canMakeMockup,canEditMockup,publicationMatch,publicationCategoryMatch,batchPublicationProgress,splitAuthors};return;'+mark);
 const ctx={window:{},document:{getElementById:()=>({})}};vm.createContext(ctx);vm.runInContext(src,ctx);const c=ctx.logic;
 const types=["pdf","docx","epub","jpg","png","txt"];
 function b(title,author,language,category,p,online,priority){return {title,author,language,category,present:p,online:{status:online},priority,modified:0,files:Object.fromEntries(types.map((k,i)=>[k,i<p?{size:100}:null]))};}
@@ -111,3 +111,20 @@ assert.deepEqual(Array.from(c.splitAuthors("A and B & C")),["A","B","C"]);
 assert.equal(c.authorRows([joint],joint.language).length,3);
 assert.equal(c.stateFilter({...joint,online:{status:"published",differences:[{field:"author"}]}},"review"),true);
 console.log("PASS: co-author filters and website differences.");
+
+const ca=[{id:"ethics",name:"Этика/Нравственность"},{id:"history",name:"История"}];
+assert.equal(c.publicationCategoryMatch(ca,"Этика : Нравственность"),"ethics");
+assert.equal(c.publicationCategoryMatch([...ca,{id:"other",name:"Этика:Нравственность"}],"Этика : Нравственность"),"");
+assert.equal(c.publicationCategoryMatch(ca,"Этика-Философия"),"");
+assert.equal(c.getResults([a,r,n],{...opts,filter:"all",extra:"ready"}).length,2);
+assert.equal(c.getResults([a,r,n],{...opts,sort:"title-desc"})[0].title,c.getResults([a,r,n],{...opts,sort:"title"})[2].title);
+assert.equal(c.getResults([{...a,created:100},{...n,created:200}],{...opts,sort:"created"})[0].title,n.title);
+assert.equal(c.getResults([{...n,ready:true},{...r,ready:false}],{...opts,filter:"ready-not-found"}).length,1);
+console.log("PASS: scoped state filters, bidirectional sorting and unique category separator matching.");
+
+const discrepancy={...n,online:{status:"published",differences:[{field:"category"}]}};
+assert.equal((c.pLabel(discrepancy).match(/class="website-only pill/g)||[]).length,1);
+assert.match(c.pLabel(discrepancy),/Опубликовано · сверить/);
+assert.equal(c.manualBadge({...discrepancy,manualPublicationAt:"2026-12-26"}),"");
+assert.match(c.manualBadge({...manual,online:{status:"not-found"}}),/Опубликовано вручную/);
+console.log("PASS: clear nonduplicating publication badges.");

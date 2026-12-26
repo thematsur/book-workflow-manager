@@ -733,6 +733,29 @@ class TestManager(unittest.TestCase):
         self.assertEqual(self.find()["online"]["status"],"published")
         with self.assertRaises(m.ManagerError):m.sync_config(self.db,{"url":"https://test.supabase.co","key":"sb_secret_test","view":"published_books"})
         with self.assertRaises(m.ManagerError):m.sync_config(self.db,{"url":"https://example.org","key":"sb_publishable_test","view":"published_books"})
+    def test_category_separator_equivalence_and_actual_difference(self):
+        b=self.find()
+        b["category"]="Этика:Нравственность"
+        remote={"title":b["title"],"author":b["author"],"language":"az","metadata":{"category":"Этика / Нравственность"}}
+        self.assertEqual(m.online_differences(b,remote),[])
+        remote["metadata"]["category"]="Этика/Философия"
+        self.assertEqual([d["field"] for d in m.online_differences(b,remote)],["category"])
+        self.assertNotEqual(m.category_key("A-B"),m.category_key("A:B"))
+        # A remote rename must still be allowed without moving an equivalent category folder.
+        m.site_config(self.db,{"url":"https://www.example.org"})
+        cat=self.a.parent.parent/"Этика:Нравственность";cat.mkdir()
+        folder=cat/self.a.name;self.a.rename(folder)
+        book=self.find(folder)
+        class Site:
+            def books(self,language):
+                return [{"id":"alias-cat","title":book["title"],"language":"az","authors":[book["author"]],
+                         "category":"Этика/Нравственность"}] if language=="az" else []
+        m.api_sync(self.db,Site())
+        self.assertEqual(self.find(folder)["online"]["differences"],[])
+        args={"path":self.find(folder)["path"],"onlineId":"alias-cat"}
+        plan=m.dispatch(self.db,dict(args,action="online_reconcile_plan"))
+        self.assertEqual(plan["old"],plan["new"])
+
     def test_site_reconcile_after_remote_rename_and_category_change(self):
         m.site_config(self.db,{"url":"https://www.example.org"})
         initial=self.find()
