@@ -1,15 +1,15 @@
 {
-  "version": "1.3.8",
-  "commit": "779be4e26c511fe8c085dcab27fdedf4b5e77c4c",
+  "version": "1.3.9",
+  "commit": "6739d4a767473d67033e4945b0bfa45d86518255",
   "files": {
-    "Install.command": "181bac070b2607b467c7f3ed821f87faa88666ee9a6184755250f7db9078224c",
-    "Source/Info.plist": "bff8e28d841beaa7cda2e971898a4d02de33edcc910879a9bb1b48c3830e6fa0",
-    "Source/index.html": "1942954f6660e3efdceb92c10cad83e34a7f0e29ff359339418a8bea481e5d57",
+    "Install.command": "b5ea21bf32c41c70a2e8304c6157eeede0dbe460de7e0b3cf577c15ac514133e",
+    "Source/Info.plist": "2e649333fb891110dbc746fd2afb98e5d665595a047bbbc15971d15b85801126",
+    "Source/index.html": "4c9c20379c041bcd96e18fbc7256a48ece147c409841dac5837be341c320a7d5",
     "Source/main.swift": "4f324718f1e22cd1abf4f6d4714a177674f6c3da2ca46dd179240bd85ec49aea",
-    "Source/manager.py": "480cb90b88472a642d6e7962f2b8113bee1d7b0081b366cce260c8a3fc02658e",
-    "Source/updater.py": "65e5b290fed407f4d59fa63c1978a35370af4685243b858e84dc935e1a082514",
+    "Source/manager.py": "2503367666cc3361c7c6473cef5fd576d6308e1c1439c3c5ed8c6a014e26804c",
+    "Source/updater.py": "07c595d3212a1f045e699711369945ce443e6cbb483bb56fc03726ee312bfaed",
     "Source/translations.py": "b20709dc323596341ce1e99ef53d48403662596deeb3429ca3f1b0a595ac27ba",
-    "Tests/test_manager.py": "03f941f173de8376b1566f9687003ab49f9360d6f56a9bd72dc430c247b59f24",
+    "Tests/test_manager.py": "1e8a3f41e4787655ee1a8181d4ef37fe4f87f2ef23fcbfc98a4a027527e3c4a6",
     "Tests/test_updater.py": "166350f3fc9bb7d90ddf9771fd2906c5bc68497dfb9b14b84486eb0aaff54e69"
   }
 }
