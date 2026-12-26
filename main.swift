@@ -18,8 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
               host.range(of:"^[A-Za-z0-9.-]+$",options:.regularExpression) != nil else { return nil }
         return "https://"+host.lowercased()
     }
-    func login(_ id:String,_ origin:String) {
-        guard let url=URL(string:origin+"/admin/books") else { failure(id,t("Укажите HTTPS-адрес сайта без пути."));return }
+    func login(_ id:String,_ origin:String,path:String="/admin/books") {
+        guard let url=URL(string:origin+path) else { failure(id,t("Укажите HTTPS-адрес сайта без пути."));return }
         if origin != loginOrigin || loginWeb == nil {
             loginWindow?.close()
             let config=WKWebViewConfiguration()
@@ -197,7 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         input.fileHandleForWriting.write(data)
         input.fileHandleForWriting.closeFile()
         var result=Data()
-        if body["action"] as? String == "api_sync" {
+        if ["api_sync","publish_run","publish_batch","publish_prepare_batch"].contains(body["action"] as? String ?? "") {
             var buffer=Data()
             while true {
                 let chunk=output.fileHandleForReading.availableData
@@ -227,7 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             do {
                 var enriched = body
                 enriched["uiLanguage"] = self.language
-                if body["action"] as? String == "api_sync" { enriched["emitProgress"]=true }
+                if ["api_sync","publish_run","publish_batch","publish_prepare_batch"].contains(body["action"] as? String ?? "") { enriched["emitProgress"]=true }
                 let response = try self.backend(enriched) { event in
                     DispatchQueue.main.async { self.respondProgress(id,event) }
                 }
@@ -235,6 +235,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     var result = response
                     if let pdfPath=result.removeValue(forKey:"pdfPath") as? String {
                         result["pages"]=PDFDocument(url:URL(fileURLWithPath:pdfPath))?.pageCount ?? 0
+                    }
+                    if var items=result["items"] as? [[String:Any]], body["action"] as? String == "publish_prepare_batch" {
+                        for i in items.indices {
+                            if let path=items[i].removeValue(forKey:"pdfPath") as? String {
+                                items[i]["pages"]=PDFDocument(url:URL(fileURLWithPath:path))?.pageCount ?? 0
+                            }
+                        }
+                        result["items"]=items
                     }
                     if let path=result.removeValue(forKey:"trashPath") as? String, (result["ok"] as? Bool)==true {
                         do {
@@ -272,7 +280,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         case "site_logout":
             loginWindow?.close();loginWindow=nil;loginWeb=nil;loginStore=nil;loginOrigin=nil
             respond(id,["ok":true])
-        case "api_sync","publish_prepare","publish_run":
+        case "site_authors":
+            guard let origin=loginOrigin,loginStore != nil else {failure(id,t("Войдите в админ-панель сайта."));return}
+            login(id,origin,path:"/admin/authors")
+        case "api_sync","publish_prepare","publish_run","publish_prepare_batch","publish_batch","publish_authors":
             guard let store=loginStore,let origin=loginOrigin,let host=URL(string:origin)?.host else {failure(id,t("Войдите в админ-панель сайта."));return}
             store.httpCookieStore.getAllCookies { cookies in
                 DispatchQueue.main.async {

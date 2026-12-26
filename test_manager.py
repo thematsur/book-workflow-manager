@@ -7,6 +7,8 @@ import errno
 import importlib.util
 import json
 import tempfile
+import threading
+import time
 import unittest
 import unicodedata
 import zipfile
@@ -586,6 +588,61 @@ class TestManager(unittest.TestCase):
         self.assertEqual(self.find()["online"]["status"],"published")
         with self.assertRaises(m.ManagerError):m.sync_config(self.db,{"url":"https://test.supabase.co","key":"sb_secret_test","view":"published_books"})
         with self.assertRaises(m.ManagerError):m.sync_config(self.db,{"url":"https://example.org","key":"sb_publishable_test","view":"published_books"})
+    def test_site_reconcile_after_remote_rename_and_category_change(self):
+        m.site_config(self.db,{"url":"https://www.example.org"})
+        initial=self.find()
+        class Site:
+            book={"id":"111","title":initial["title"],"language":"az","authors":[initial["author"]],"category":initial["category"],"formats":{"pdf":"url","docx":"url","epub":"url"},"coverImage":"/cover.png"}
+            def books(self,language):return [self.book] if language=="az" else []
+        site=Site();m.api_sync(self.db,site)
+        b=self.find();self.assertEqual(b["online"]["differences"],[])
+        self.assertEqual(self.db.execute("SELECT online_id FROM book_state WHERE id=?",(b["id"],)).fetchone()[0],"111")
+        newcat=self.a.parent.parent/"Another category";newcat.mkdir()
+        site.book=dict(site.book,title="New title",authors=["First","Second","Third"],category=newcat.name)
+        m.api_sync(self.db,site);b=self.find()
+        self.assertEqual(b["online"]["status"],"published")
+        self.assertEqual({d["field"] for d in b["online"]["differences"]},{"title","author","category"})
+        before={p.suffix:p.read_bytes() for p in self.a.iterdir() if p.is_file() and p.suffix in (".pdf",".docx",".epub",".jpg",".png",".txt")}
+        args={"path":b["path"],"onlineId":"111"}
+        plan=m.dispatch(self.db,dict(args,action="online_reconcile_plan"))
+        self.assertTrue(self.a.exists());self.assertEqual(len(plan["changes"]),6)
+        # A changed catalog snapshot invalidates a previously approved plan.
+        site.book=dict(site.book,title="Corrected title");m.api_sync(self.db,site)
+        with self.assertRaises(m.ManagerError):m.dispatch(self.db,dict(args,action="online_reconcile",token=plan["token"]))
+        plan=m.dispatch(self.db,dict(args,action="online_reconcile_plan"))
+        result=m.dispatch(self.db,dict(args,action="online_reconcile",token=plan["token"]))
+        target=self.root/result["path"];self.assertEqual(target.name,"Corrected title - First & Second & Third")
+        self.assertEqual(target.parent,newcat);self.assertFalse(self.a.exists())
+        self.assertEqual(before,{ext:(target/(target.name+ext)).read_bytes() for ext in before})
+        self.assertEqual(self.find(target)["online"]["differences"],[])
+        self.assertEqual(self.find(target)["online"]["id"],"111")
+
+    def test_authorless_and_multi_author_merge(self):
+        noauthor=self.a.parent/"Anonymous book";populate(noauthor)
+        multi=self.a.parent/"Joint book - First & Variant & Second";populate(multi)
+        m.site_config(self.db,{"url":"https://www.example.org"})
+        class Site:
+            def books(self,language):
+                return [{"id":"no-author","title":"Anonymous book","language":"az","authors":[],"category":noauthor.parent.name}] if language=="az" else []
+        m.api_sync(self.db,Site())
+        self.assertEqual(self.find(noauthor)["online"]["status"],"published")
+        self.assertEqual(self.find(noauthor)["online"]["differences"],[])
+        self.assertEqual(m.split_authors("First and Second & Third"),["First","Second","Third"])
+        args={"language":"Azərbaycan","authors":["Variant"],"canonical":"Correct"}
+        plan=m.author_merge(self.db,args)
+        m.author_merge(self.db,dict(args,token=plan["token"]),True)
+        dest=multi.parent/"Joint book - First & Correct & Second"
+        self.assertTrue(dest.is_dir())
+        self.assertTrue((dest/(dest.name+".docx")).exists())
+        self.assertFalse(multi.exists())
+
+    def test_site_fields_unknown_are_not_empty(self):
+        b=self.find()
+        remote={"id":"x","title":b["title"],"author":b["author"],"language":"az","metadata":m.remote_details({"authors":None,"formats":None})}
+        self.assertEqual(m.online_differences(b,remote),[])
+        remote["metadata"]={"formats":["pdf"],"cover":False}
+        self.assertEqual({d["field"] for d in m.online_differences(b,remote)},{"docx","epub","png"})
+
     def test_sync_paged_and_cache(self):
         m.sync_config(self.db,{"url":"https://test.supabase.co","key":"sb_publishable_example","view":"published_books"})
         class Response:
@@ -641,30 +698,218 @@ class TestManager(unittest.TestCase):
             with self.assertRaises(m.ManagerError):api.books("en")
         with self.assertRaises(m.ManagerError):api.upload("https://example.org/anything",self.a/"not-a-file")
 
-    def test_publish_flow_and_no_repeat(self):
-        # Only fake API calls; never use the production site.
+    def test_parallel_catalog_and_target_verification(self):
+        m.site_config(self.db,{"url":"https://www.example.org"})
+        api=m.SiteAPI(self.db,{"sessionOrigin":"https://www.example.org","sessionCookies":[{"name":"session","value":"placeholder","domain":".example.org","path":"/"}]})
+        books=[{"id":str(i),"title":"Book "+str(i),"language":"en"} for i in range(105)]
+        barrier=threading.Barrier(4,timeout=3);calls=[];events=[]
+        def fetch(path):
+            page=int(m.urllib.parse.parse_qs(m.urllib.parse.urlparse(path).query)["page"][0])
+            calls.append(page)
+            if 1<=page<=4:barrier.wait()
+            return {"books":books[page*20:(page+1)*20],"total":len(books),"hasMore":page<5}
+        with patch.object(api,"json",side_effect=fetch):
+            self.assertEqual(api.books("en",parallel=True,progress=lambda n,t:events.append((n,t))),books)
+            self.assertCountEqual(calls,range(6))
+            self.assertEqual(events[-1],(105,105))
+            calls.clear()
+            self.assertEqual(api.books("en",parallel=True,target_id="1"),books[:20])
+            self.assertEqual(calls,[0])
+            calls.clear()
+            self.assertEqual(api.books("en",parallel=True,target_id="missing"),books)
+            self.assertCountEqual(calls,range(6))
+        def duplicate(path):
+            result=fetch(path)
+            if "page=2&" in path:result["books"][0]=books[0]
+            return result
+        with patch.object(api,"json",side_effect=duplicate):
+            with self.assertRaises(m.ManagerError):api.books("en",parallel=True)
+
+    def publication_fixture(self):
+        # All network operations are mocked: do not contact the production site.
         m.embed_cover(self.a/(self.a.name+".epub"),self.a/(self.a.name+".jpg"))
         b=self.find();rid="11111111-1111-4111-8111-111111111111"
         m.site_config(self.db,{"url":"https://www.example.org"})
         class Fake:
             origin="https://www.example.org"
-            def __init__(self):self.created=False;self.sent=[];self.calls=[]
+            def __init__(self):
+                self.created=False;self.sent=[];self.calls=[];self.book_calls=[]
+                self.uploads=[];self.completers=[];self.fail=set()
+                self.lose_complete=False;self.barrier=None
             def entities(self,kind,language):return [{"id":kind,"name":"Example"}]
-            def books(self,language):
-                return [{"id":rid,"title":b["title"],"language":"az","formats":{k:"url" for k in self.sent},"coverImage":"/cover.png" if "png" in self.sent else "/placeholder.svg"}] if self.created else []
+            def books(self,language,**kwargs):
+                self.book_calls.append(kwargs)
+                rows=[{"id":rid,"title":b["title"],"language":"az","formats":{k:"url" for k in self.sent},"coverImage":"/cover.png" if "png" in self.sent else "/placeholder.svg"}] if self.created else []
+                if kwargs.get("progress"):kwargs["progress"](len(rows),len(rows))
+                return rows
             def json(self,path,payload):
                 self.calls.append((path,payload))
                 if path=="/api/books":self.created=True;return {"book":{"id":rid}}
-                if path.endswith("/presign"):return {"uploadUrl":"https://fake.r2.cloudflarestorage.com/file","filePath":"mock","publicUrl":"/mock"}
+                if path.endswith("/presign"):
+                    kind=payload.get("format","png")
+                    return {"uploadUrl":"https://fake.r2.cloudflarestorage.com/"+kind,"filePath":"mock/"+kind,"publicUrl":"/mock/"+kind}
+                self.completers.append(threading.get_ident())
+                if self.lose_complete:raise m.ManagerError("Lost response")
                 self.sent.append(payload.get("format","png"));return {"ok":True}
-            def upload(self,url,file):assert file.is_file()
-        fake=Fake();args={"path":b["path"],"pages":1,"authorIds":["authors"],"categoryId":"categories"}
+            def upload(self,url,file):
+                assert file.is_file()
+                kind=url.rsplit("/",1)[-1];self.uploads.append(kind)
+                if self.barrier:self.barrier.wait()
+                if kind in self.fail:raise m.ManagerError("Upload failed")
+        return Fake(),{"path":b["path"],"pages":1,"authorIds":["authors"],"categoryId":"categories"},rid
+
+    def test_publish_flow_and_no_repeat(self):
+        fake,args,rid=self.publication_fixture()
+        fake.barrier=threading.Barrier(4,timeout=3);events=[]
         with patch.object(m,"SiteAPI",return_value=fake):
-            self.assertEqual(m.publication_run(self.db,args)["id"],rid)
-            self.assertEqual(fake.sent,["png","pdf","docx","epub"])
+            m.publication_prepare(self.db,args)
+            self.assertEqual(fake.book_calls,[])
+            self.assertEqual(m.publication_run(self.db,args,progress=events.append)["id"],rid)
+            self.assertCountEqual(fake.sent,["png","pdf","docx","epub"])
+            self.assertEqual(fake.completers,[threading.get_ident()]*4)
             self.assertEqual(self.find()["online"]["status"],"published")
             with self.assertRaises(m.ManagerError):m.publication_run(self.db,args)
         self.assertEqual(sum(p=="/api/books" for p,_ in fake.calls),1)
+        self.assertEqual(len(fake.book_calls),2)
+        self.assertTrue(fake.book_calls[0]["parallel"])
+        self.assertEqual(fake.book_calls[1]["target_id"],rid)
+        self.assertTrue(any(e["stage"]=="files" and e["completed"]==4 for e in events))
+        self.assertEqual(events[-1]["stage"],"verify")
+
+    def test_parallel_publish_resume_only_failed_transfer(self):
+        fake,args,rid=self.publication_fixture()
+        fake.fail={"pdf"}
+        with patch.object(m,"SiteAPI",return_value=fake):
+            with self.assertRaises(m.ManagerError):m.publication_run(self.db,args)
+            row=self.db.execute("SELECT * FROM publication").fetchone()
+            self.assertEqual(row["status"],"partial")
+            self.assertCountEqual(json.loads(row["completed"]),["png","docx","epub"])
+            fake.fail.clear();fake.uploads.clear()
+            self.assertEqual(m.publication_run(self.db,args)["id"],rid)
+            self.assertEqual(fake.uploads,["pdf"])
+            self.assertCountEqual(fake.sent,["png","pdf","docx","epub"])
+        self.assertEqual(sum(p=="/api/books" for p,_ in fake.calls),1)
+
+    def test_parallel_publish_lost_completion_blocks_retry(self):
+        fake,args,_=self.publication_fixture()
+        fake.lose_complete=True
+        with patch.object(m,"SiteAPI",return_value=fake):
+            with self.assertRaises(m.ManagerError):m.publication_run(self.db,args)
+            row=self.db.execute("SELECT * FROM publication").fetchone()
+            self.assertEqual(row["status"],"completing")
+            before=list(fake.calls)
+            with self.assertRaises(m.ManagerError):m.publication_run(self.db,args)
+            with self.assertRaises(m.ManagerError):m.publication_prepare(self.db,args)
+            self.assertEqual(fake.calls,before)
+            self.assertEqual(len(fake.completers),1)
+
+    def test_batch_preparation_and_parallel_books(self):
+        folders=[self.a,self.a.parent/"Second - Nümunə Müəllif",self.a.parent/"Third - Nümunə Müəllif"]
+        for f in folders[1:]:populate(f)
+        for f in folders:m.embed_cover(f/(f.name+".epub"),f/(f.name+".jpg"))
+        paths=[str(f.relative_to(self.root)) for f in folders]
+        m.site_config(self.db,{"url":"https://www.example.org"})
+        class MultiSite:
+            origin="https://www.example.org"
+            def __init__(self):
+                self.lock=threading.Lock()
+                self.rows={};self.entity_calls=[];self.book_calls=[];self.created=[];self.uploads=[]
+                self.active=0;self.peak=0;self.active_books={};self.peak_books=0
+                self.fail=True;self.complete_calls=[]
+            def entities(self,kind,language):
+                with self.lock:self.entity_calls.append((kind,language))
+                return [{"name":"Example","id":kind}]
+            def books(self,language,**kwargs):
+                with self.lock:
+                    self.book_calls.append(kwargs.get("target_id"))
+                    rows=[dict(b,formats=dict(b["formats"])) for b in self.rows.values()]
+                if kwargs.get("progress"):kwargs["progress"](len(rows),len(rows))
+                return rows
+            def json(self,path,payload):
+                with self.lock:
+                    if path=="/api/books":
+                        rid="11111111-1111-4111-8111-%012d"%(len(self.created)+1)
+                        self.created.append(rid)
+                        self.rows[rid]={"id":rid,"title":payload["title"],"language":payload["language"],"formats":{},"coverImage":"/placeholder.svg"}
+                        return {"book":{"id":rid}}
+                    rid=path.split("/")[3];kind=payload.get("format","png")
+                    if path.endswith("/presign"):
+                        url="https://fake.r2.cloudflarestorage.com/"+rid+"/"+kind
+                        return {"uploadUrl":url,"filePath":rid+"/"+kind,"publicUrl":"/"+rid+"/"+kind}
+                    self.complete_calls.append((rid,kind))
+                    if kind=="png":self.rows[rid]["coverImage"]="/cover.png"
+                    else:self.rows[rid]["formats"][kind]="url"
+                    return {"ok":True}
+            def upload(self,url,file):
+                rid,kind=url.split("/")[-2:]
+                with self.lock:
+                    self.uploads.append((rid,kind));self.active+=1;self.peak=max(self.peak,self.active)
+                    self.active_books[rid]=self.active_books.get(rid,0)+1
+                    self.peak_books=max(self.peak_books,len(self.active_books))
+                try:
+                    # Enough time for independent uploads from other books to overlap.
+                    time.sleep(0.025)
+                    if self.fail and self.rows[rid]["title"]=="Second" and kind=="pdf":raise m.ManagerError("Upload failed")
+                finally:
+                    with self.lock:
+                        self.active-=1;self.active_books[rid]-=1
+                        if not self.active_books[rid]:del self.active_books[rid]
+        site=MultiSite();jobs=[{"path":path,"pages":1,"authorIds":["authors"],"categoryId":"categories"} for path in paths]
+        events=[]
+        with patch.object(m,"SiteAPI",return_value=site):
+            prepared=m.publication_prepare_batch(self.db,{"paths":paths})
+            self.assertEqual(len(prepared["items"]),3)
+            self.assertTrue(all("error" not in item for item in prepared["items"]))
+            self.assertCountEqual(site.entity_calls,[("authors","az"),("categories","az")])
+            self.assertEqual(site.book_calls,[])
+            site.entity_calls.clear()
+            result=m.publication_batch(self.db,{"jobs":jobs},events.append)
+            self.assertEqual(result["published"],2);self.assertEqual(result["failed"],1)
+            self.assertFalse(result["results"][1]["ok"])
+            self.assertEqual(len(site.created),3)
+            self.assertEqual(site.book_calls.count(None),1)
+            self.assertCountEqual(site.entity_calls,[("authors","az"),("categories","az")])
+            self.assertGreaterEqual(site.peak_books,2)
+            self.assertLessEqual(site.peak,6)
+            self.assertTrue(all(e["batch"] for e in events))
+            self.assertEqual({e["index"] for e in events if e["stage"]=="published"},{0,2})
+            # Resume only failed file. Previously successful books stay published.
+            site.fail=False;site.uploads.clear()
+            retry=m.publication_batch(self.db,{"jobs":[jobs[1],jobs[0]]})
+            self.assertEqual(retry["published"],1);self.assertEqual(retry["failed"],1)
+            self.assertEqual(len(site.created),3)
+            self.assertEqual([kind for _,kind in site.uploads],["pdf"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM publication WHERE status='published'").fetchone()[0],3)
+
+    def test_batch_duplicate_paths_and_titles(self):
+        same=self.a.parent/"Ailə nümunəsi - Other"
+        populate(same)
+        paths=[str(f.relative_to(self.root)) for f in (self.a,self.a,same)]
+        jobs=[{"path":path,"pages":1,"authorIds":["authors"],"categoryId":"categories"} for path in paths]
+        with patch.object(m,"publication_run",return_value={"id":"fake"}) as run:
+            result=m.publication_batch(self.db,{"jobs":jobs})
+            self.assertEqual(result["published"],1);self.assertEqual(result["failed"],2)
+            self.assertEqual(run.call_count,1)
+        with self.assertRaises(m.ManagerError):m.publication_prepare_batch(self.db,{"paths":paths})
+
+    def test_batch_three_active_books_limit(self):
+        paths=[]
+        for i in range(5):
+            f=self.a.parent/("Batch %d - Author"%i);populate(f)
+            paths.append(str(f.relative_to(self.root)))
+        jobs=[{"path":path,"pages":1,"authorIds":["authors"],"categoryId":"categories"} for path in paths]
+        lock=threading.Lock();barrier=threading.Barrier(3,timeout=3);active=0;peak=0;began=0
+        def run(local,request,progress,scope):
+            nonlocal active,peak,began
+            with lock:
+                began+=1;first=began<=3;active+=1;peak=max(peak,active)
+            if first:barrier.wait()
+            self.assertEqual(local.execute("SELECT value FROM settings WHERE key='root'").fetchone()[0],str(self.root))
+            with lock:active-=1
+            return {"id":"fake"}
+        with patch.object(m,"publication_run",side_effect=run):
+            result=m.publication_batch(self.db,{"jobs":jobs})
+        self.assertEqual(result["published"],5);self.assertEqual(peak,3)
 
     def test_publish_unknown_create_never_retries(self):
         m.embed_cover(self.a/(self.a.name+".epub"),self.a/(self.a.name+".jpg"))
@@ -672,7 +917,7 @@ class TestManager(unittest.TestCase):
         class Fake:
             origin="https://www.example.org"
             calls=0
-            def books(self,language):return []
+            def books(self,language,**kwargs):return []
             def entities(self,kind,language):return [{"id":kind,"name":"Example"}]
             def json(self,path,payload):
                 self.calls+=1;raise m.ManagerError("Lost response")

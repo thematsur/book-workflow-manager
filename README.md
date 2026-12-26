@@ -4,7 +4,7 @@
 
 A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
 
-**Version 1.3.7** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+**Version 1.3.8** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
 
 ## Install (once)
 
@@ -134,3 +134,15 @@ Backend and JavaScript tests use local fixtures and simulated API replies only. 
 
 - Restored the Create PDF action in the missing PDF row of the book card.
 - Create a PNG website mockup from a JPG cover directly in the book card or from the selected books’ context menu. Import a compatible 8-bit RGB PSD once via Settings → Mockup template. The template must contain separate named Background, Shadows, Cover and Highlights layers with a flat front cover; complex PSD effects are not reproduced. The cover is stretched to the template dimensions. The extracted layers stay local. Automatic creation never overwrites existing PNGs. For manual edits, select Edit mockup in the PNG row; the editor previews the real composition, lets you stretch width and height, fit the full cover without cropping, drag or offset its placement, and reset to automatic sizing. Save replaces the current PNG only after checking its revision and retains the previous PNG as a hidden backup. Source JPGs are never changed.
+
+## What is new in 1.3.8
+
+- Website publication transfers PNG, PDF, DOCX and EPUB concurrently (up to four independent uploads). File confirmations remain sequential to protect the shared website record. A failed transfer can be resumed without uploading confirmed files again if the book has not changed; ambiguous create or confirmation responses still block retries.
+- Opening the publish dialog no longer downloads the whole language catalog. A fresh full duplicate check at publication uses up to four concurrent page requests. Final verification stops when the new book ID is found.
+- Publication displays the current stage and each file's transfer/confirmation status. Actual speed depends on the website and network; no production upload was performed during automated tests.
+
+- Select multiple books and choose Publish selected in their context menu. Review authors, categories and page counts, exclude individual books if necessary, then start the queue. Up to three books run concurrently, with at most six simultaneous file transfers in total. The catalog check is shared across books of the same language for up to one minute; create operations and catalog scans are serialized to avoid pagination changes caused by the queue. Results and per-file statuses are shown separately. Failed or uncertain publications retain their existing safety journal.
+- The author button opens the existing site's author administration in the isolated signed-in window. Refresh the author list without discarding publication selections. Direct author creation requires the site's exact author-creation API contract; this version does not guess or issue that POST.
+
+- Compare published metadata by remote book ID. After synchronization, the review section shows differing title, ordered authors, category, language and missing website formats when returned by the API. An unambiguous exact match can be remembered by ID. Local reconciliation previews a rename/move and requires confirmation; ambiguous matches, duplicate files, stale previews and nonexistent categories are blocked. Website-side edits remain in the admin panel; remote storage URLs are never renamed.
+- Separate co-authors with a spaced ampersand (or spaced English "and"). Each is available in author filtering, publication selection and author merging; merging an author's spelling preserves other co-authors. Authorless local books remain valid and can match explicitly authorless website records. Publication without an author still requires verification of the website API's rules.

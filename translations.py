@@ -576,6 +576,56 @@ Microsoft Word (или LibreOffice, если Word не установлен). И
 Сохранить мокап|Save mockup|Mokapı saxla|Maketi kaydet
 Обновление предпросмотра…|Updating preview…|Önizləmə yenilənir…|Önizleme güncelleniyor…
 Мокап изменён|Mockup updated|Mokap dəyişdirildi|Maket güncellendi
+Проверка каталога на дубликаты…|Checking catalog for duplicates…|Kataloqda təkrarlar yoxlanılır…|Katalogda yinelenen kayıtlar denetleniyor…
+Создание карточки книги…|Creating book record…|Kitab qeydi yaradılır…|Kitap kaydı oluşturuluyor…
+Загрузка и подтверждение файлов…|Uploading and confirming files…|Fayllar yüklənir və təsdiqlənir…|Dosyalar yükleniyor ve onaylanıyor…
+Проверка публикации на сайте…|Verifying website publication…|Saytda nəşr yoxlanılır…|Sitedeki yayın doğrulanıyor…
+Подтверждение|Confirming|Təsdiqlənir|Onaylanıyor
+Ожидание|Waiting|Gözləyir|Bekliyor
+Не закрывайте программу до завершения публикации.|Keep the app open until publication finishes.|Dərc bitənədək proqramı bağlamayın.|Yayın tamamlanana kadar uygulamayı kapatmayın.
+Публикация подтверждена. Обновление каталога…|Publication verified. Refreshing catalog…|Dərc təsdiqləndi. Kataloq yenilənir…|Yayın doğrulandı. Katalog güncelleniyor…
+Загрузка|Uploading|Yüklənir|Yükleniyor
+Готово|Done|Hazır|Tamamlandı
+Выберите от 1 до 500 книг.|Select 1 to 500 books.|1–500 kitab seçin.|1–500 kitap seçin.
+Проверьте повторяющиеся книги в очереди.|Check for duplicate books in the queue.|Növbədə təkrarlanan kitabları yoxlayın.|Kuyruktaki yinelenen kitapları kontrol edin.
+В очереди уже есть книга с таким названием.|A book with this title is already in the queue.|Bu adda kitab artıq növbədədir.|Bu başlıkta bir kitap zaten kuyrukta.
+Некорректная книга в очереди.|Invalid book in the queue.|Növbədə yanlış kitab.|Kuyrukta geçersiz kitap.
+Не удалось открыть каталог для публикации.|Could not open the catalog for publication.|Nəşr üçün kataloq açıla bilmədi.|Yayın için katalog açılamadı.
+Не удалось завершить публикацию книги. Проверьте админ-панель.|Could not finish publishing the book. Check the admin panel.|Kitabın nəşri tamamlana bilmədi. İdarəetmə panelini yoxlayın.|Kitabın yayını tamamlanamadı. Yönetim panelini kontrol edin.
+Не удалось подготовить книгу.|Could not prepare the book.|Kitab hazırlana bilmədi.|Kitap hazırlanamadı.
+Подготовка к публикации|Preparing publication|Nəşrə hazırlıq|Yayına hazırlık
+Опубликовать выбранные|Publish selected|Seçilənləri dərc et|Seçilenleri yayınla
+До трёх книг одновременно.|Up to three books at once.|Eyni anda üç kitabadək.|Aynı anda üç kitaba kadar.
+PNG, PDF, DOCX и EPUB будут отправлены на сайт. До трёх книг одновременно. Запись может появиться до завершения загрузки. При сбое проверьте админ-панель.|PNG, PDF, DOCX and EPUB will be uploaded. Up to three books at once. Records may appear before uploads finish. If an error occurs, check the admin panel.|PNG, PDF, DOCX və EPUB sayta yüklənəcək. Eyni anda üç kitabadək. Yükləmə bitmədən qeyd görünə bilər. Xəta olarsa, idarəetmə panelini yoxlayın.|PNG, PDF, DOCX ve EPUB yüklenecek. Aynı anda üç kitaba kadar. Yükleme bitmeden kayıt görünebilir. Hata oluşursa yönetim panelini kontrol edin.
+Включить в публикацию|Include in publication|Nəşrə daxil et|Yayına dahil et
+Требуется выбор|Selection required|Seçim tələb olunur|Seçim gerekli
+Автор не найден в списке сайта.|Author not found in the website list.|Müəllif sayt siyahısında tapılmadı.|Yazar site listesinde bulunamadı.
+Добавить автора|Add author|Müəllif əlavə et|Yazar ekle
+Обновить список авторов|Refresh authors|Müəllif siyahısını yenilə|Yazar listesini yenile
+Добавьте автора в окне сайта, затем обновите список авторов.|Add the author in the website window, then refresh the author list.|Sayt pəncərəsində müəllifi əlavə edin, sonra müəllif siyahısını yeniləyin.|Site penceresinde yazarı ekleyin, ardından yazar listesini yenileyin.
+Список авторов обновлён|Author list refreshed|Müəllif siyahısı yeniləndi|Yazar listesi yenilendi
+Ошибка публикации|Publication error|Nəşr xətası|Yayın hatası
+Сначала сопоставьте книгу с сайтом на том же языке.|First link the book to a website record in the same language.|Əvvəlcə kitabı saytda eyni dildə olan qeydlə əlaqələndirin.|Önce kitabı sitede aynı dildeki kayıtla eşleştirin.
+Сайт не вернул полный список авторов. Измените сведения вручную.|The website did not return the full author list. Edit the details manually.|Sayt tam müəllif siyahısını qaytarmadı. Məlumatları əl ilə dəyişin.|Site yazarların tam listesini döndürmedi. Bilgileri elle düzenleyin.
+Категория сайта не найдена в библиотеке. Выберите категорию вручную.|Website category not found in the library. Choose a category manually.|Sayt kateqoriyası kitabxanada tapılmadı. Kateqoriyanı əl ilə seçin.|Site kategorisi kütüphanede bulunamadı. Kategoriyi elle seçin.
+Сначала устраните повторяющиеся файлы.|Resolve duplicate files first.|Əvvəlcə təkrarlanan faylları düzəldin.|Önce yinelenen dosyaları düzeltin.
+Название сайта нельзя безопасно записать в имя папки. Измените сведения вручную.|The website title cannot safely be used as a folder name. Edit the details manually.|Saytdakı adı qovluq adına təhlükəsiz yazmaq olmur. Məlumatları əl ilə dəyişin.|Site başlığı güvenle klasör adına yazılamıyor. Bilgileri elle düzenleyin.
+Сведения изменились. Повторите сверку.|Details changed. Review again.|Məlumatlar dəyişib. Yenidən yoxlayın.|Bilgiler değişti. Tekrar karşılaştırın.
+Книга уже связана с сайтом. Сначала проверьте её сведения.|The book is already linked to the website. Check its details first.|Kitab artıq saytla əlaqələndirilib. Əvvəlcə məlumatları yoxlayın.|Kitap zaten siteyle eşleştirildi. Önce bilgilerini kontrol edin.
+Книга сайта уже связана с другой локальной книгой.|This website book is already linked to another local book.|Saytdakı kitab artıq başqa yerli kitabla əlaqələndirilib.|Sitedeki kitap zaten başka bir yerel kitapla eşleştirildi.
+Расхождения|Differences|Fərqlər|Farklar
+Сверить данные с сайтом|Compare with website|Saytla müqayisə et|Siteyle karşılaştır
+Сверка с сайтом|Compare with website|Saytla müqayisə|Siteyle karşılaştırma
+На компьютере:|On computer:|Kompüterdə:|Bilgisayarda:
+На сайте:|On website:|Saytda:|Sitede:
+Изменения на сайте выполняются в админ-панели. Программа не меняет ссылки на файлы.|Website changes are made in the admin panel. The app does not change file links.|Saytdakı dəyişikliklər idarəetmə panelində edilir. Proqram fayl keçidlərini dəyişmir.|Site değişiklikleri yönetim panelinde yapılır. Uygulama dosya bağlantılarını değiştirmez.
+Открыть сайт|Open website|Saytı aç|Siteyi aç
+Принять данные сайта|Use website details|Sayt məlumatlarını qəbul et|Site bilgilerini kullan
+Применить данные сайта к локальной книге?|Apply website details to the local book?|Sayt məlumatları yerli kitaba tətbiq edilsin?|Site bilgileri yerel kitaba uygulansın mı?
+Содержимое файлов не изменится.|File contents will not change.|Faylların məzmunu dəyişməyəcək.|Dosyaların içeriği değişmeyecek.
+Сведения обновлены|Details updated|Məlumatlar yeniləndi|Bilgiler güncellendi
+Выберите всех авторов, категорию и количество страниц.|Select all authors, category and page count.|Bütün müəllifləri, kateqoriyanı və səhifə sayını seçin.|Tüm yazarları, kategoriyi ve sayfa sayısını seçin.
+В локальной книге автор не указан. Сайт пока требует выбрать автора.|The local book has no author. The website currently requires an author selection.|Yerli kitabda müəllif göstərilməyib. Saytda hələ müəllif seçmək tələb olunur.|Yerel kitapta yazar belirtilmemiş. Site şimdilik yazar seçimi gerektiriyor.
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

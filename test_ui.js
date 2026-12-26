@@ -3,7 +3,7 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 let src=fs.readFileSync(fs.existsSync(path.resolve(__dirname,"../Source/index.html"))?path.resolve(__dirname,"../Source/index.html"):path.resolve(__dirname,"index.html"),"utf8").match(/<script>([\s\S]+)<\/script>/)[1];
 const mark='$("choose-root").onclick=chooseRoot;';
 assert(src.includes(mark));
-src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed,canMakeMockup,canEditMockup};return;'+mark);
+src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed,canMakeMockup,canEditMockup,publicationMatch,batchPublicationProgress,splitAuthors};return;'+mark);
 const ctx={window:{},document:{getElementById:()=>({})}};vm.createContext(ctx);vm.runInContext(src,ctx);const c=ctx.logic;
 const types=["pdf","docx","epub","jpg","png","txt"];
 function b(title,author,language,category,p,online,priority){return {title,author,language,category,present:p,online:{status:online},priority,modified:0,files:Object.fromEntries(types.map((k,i)=>[k,i<p?{size:100}:null]))};}
@@ -83,3 +83,31 @@ assert.equal(c.canEditMockup(missingMockup),false);
 assert.equal(c.canEditMockup({...editMockup,alternatives:{jpg:["a.jpg"],png:["a.png","b.png"]}}),false);
 assert.equal(c.canEditMockup({...editMockup,files:{jpg:{size:0},png:{size:100}}}),false);
 console.log("PASS: manual mockup editing only for an unambiguous JPG and PNG.");
+
+const authors=[{id:"1",name:"Nümunə Müəllif"},{id:"2",name:"Other"}];
+assert.equal(c.publicationMatch(authors,"Nümunə Müəllif"),"1");
+assert.equal(c.publicationMatch(authors,"Unknown"),"");
+assert.equal(c.publicationMatch([...authors,{id:"3",name:"Nümunə Müəllif"}],"Nümunə Müəllif"),"");
+function publicationRow(){const stage={},files={};return {dataset:{},stage,files,querySelector(sel){return sel===".publication-stage"?stage:files}}}
+const j0=publicationRow(),j1=publicationRow(),bar={},count={};
+const nodes={"publish-job-0":j0,"publish-job-1":j1,"publish-queue":{querySelectorAll(){return [j0,j1]}},"publish-queue-progress":bar,"publish-queue-count":count};
+ctx.document.getElementById=id=>nodes[id];
+c.batchPublicationProgress({index:0,stage:"files",files:{png:"done",pdf:"uploading",epub:"confirming",docx:"error"},completed:1,total:4});
+assert.match(j0.files.innerHTML,/PNG · Готово/);
+assert.match(j0.files.innerHTML,/DOCX · Ошибка/);
+assert.equal(bar.value,0);
+c.batchPublicationProgress({index:0,stage:"published"});
+assert.equal(bar.value,1);
+c.batchPublicationProgress({index:1,stage:"failed"});
+assert.equal(j1.dataset.finished,"failed");
+assert.equal(bar.value,2);
+assert.equal(count.textContent,"2 / 2");
+console.log("PASS: author selection avoids ambiguous names; separate book and file progress.");
+
+const joint={...a,author:"A & B & C"};
+assert.equal(c.getResults([joint],{...opts,author:"B"}).length,1);
+assert.equal(c.getResults([joint],{...opts,author:"D"}).length,0);
+assert.deepEqual(Array.from(c.splitAuthors("A and B & C")),["A","B","C"]);
+assert.equal(c.authorRows([joint],joint.language).length,3);
+assert.equal(c.stateFilter({...joint,online:{status:"published",differences:[{field:"author"}]}},"review"),true);
+console.log("PASS: co-author filters and website differences.");
