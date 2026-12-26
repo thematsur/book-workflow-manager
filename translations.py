@@ -193,6 +193,7 @@ JPG будет встроен в существующий EPUB. Файл зам�
 Синхронизировать каждые 15 минут|Sync every 15 minutes|15 dəqiqədən bir sinxronlaşdır|15 dakikada bir eşitle
 Проверить подключение|Test connection|Bağlantını yoxla|Bağlantıyı test et
 Опубликованный каталог обновлён|Online catalog refreshed|Onlayn kataloq yeniləndi|Çevrimiçi katalog yenilendi
+Подтверждено|Confirmed|Təsdiqləndi|Onaylandı
 Сопоставление с онлайн-каталогом|Match with online catalog|Onlayn kataloqla uyğunlaşdırma|Çevrimiçi katalogla eşleştir
 Поиск на сайте|Search website|Saytda axtar|Sitede ara
 Выберите опубликованную книгу при совпадении издания и языка|Select the published book with matching edition and language|Nəşr və dil uyğun olduqda dərc edilmiş kitabı seçin|Baskı ve dil eşleştiğinde yayımlanmış kitabı seçin

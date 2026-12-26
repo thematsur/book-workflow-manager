@@ -33,7 +33,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.3.9"
+APP_VERSION = "1.3.10"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -360,10 +360,23 @@ def remote_details(b):
     if isinstance(category,str) and category.strip():out["category"]=category.strip()
     formats=b.get("formats")
     if isinstance(formats,(dict,list)):
-        out["formats"]=[k for k in ("pdf","docx","epub") if k in formats and (not isinstance(formats,dict) or bool(formats[k]))]
+        def present(k):
+            return k in formats and (not isinstance(formats,dict) or
+                   isinstance(formats[k],str) and bool(formats[k].strip()))
+        # Islamic Library exposes DOCX downloads under the legacy "doc" key.
+        # Check the actual URL extension rather than claiming a .doc is DOCX.
+        alias=formats.get("doc") if isinstance(formats,dict) else None
+        aliased=False
+        if isinstance(alias,str) and alias.strip():
+            try:aliased=urllib.parse.unquote(urllib.parse.urlsplit(alias).path).lower().endswith(".docx")
+            except ValueError:pass
+        out["formats"]=[k for k in ("pdf","docx","epub") if present(k) or k=="docx" and aliased]
     cover=b.get("coverImage")
-    if isinstance(cover,str):out["cover"]=bool(cover and "placeholder" not in cover.lower())
+    if isinstance(cover,str):out["cover"]=bool(cover.strip() and "placeholder" not in cover.lower())
     return out
+
+def publication_verified(info):
+    return info.get("cover") is True and set(info.get("formats",[]))=={"pdf","docx","epub"}
 
 def online_index(db):
     rows=[]
@@ -1815,7 +1828,7 @@ def api_sync(db,api,progress=None):
     root=root_of(db)
     codes=sorted({lang_code(p.name) for p in subdirs(root)})
     if not codes or any(x not in LANGS for x in codes):raise ManagerError("Сайт поддерживает четыре языка: az, en, ru, tr.")
-    rows=[]; metadata=[]; ids=set()
+    rows=[]; metadata=[]; ids=set();verified=set()
     for i,code in enumerate(codes):
         def report(loaded,total):
             if progress:progress({"language":code,"loaded":loaded,"total":total,"overall":len(rows)+loaded,"languageIndex":i+1,"languageCount":len(codes)})
@@ -1827,12 +1840,32 @@ def api_sync(db,api,progress=None):
             author=join_authors(info["authors"]) if "authors" in info else str(b.get("author") or "")
             ids.add(b["id"]);rows.append((b["id"],b["title"],author,b["language"]))
             metadata.append((b["id"],json.dumps(info,ensure_ascii=False)))
+            if publication_verified(info):verified.add(b["id"])
+    recovered=0
     with db:
         db.execute("DELETE FROM online_books")
         db.executemany("INSERT INTO online_books VALUES(?,?,?,?)",rows)
         db.executemany("INSERT OR REPLACE INTO online_metadata VALUES(?,?)",metadata)
         put_setting(db,"last_sync",now())
-    return {"count":len(rows)}
+        # Recover only already completed uploads whose exact server ID is
+        # verified by the fresh catalog. This never calls create or upload.
+        origin=getattr(api,"origin",None)
+        if origin and origin==get_setting(db,"admin_url"):
+            pending=db.execute("SELECT * FROM publication WHERE site=? AND status='verifying'",(origin,)).fetchall()
+            for row in pending:
+                rid=row["remote_id"];bid=row["book_id"]
+                if rid not in verified:continue
+                try:completed=json.loads(row["completed"])
+                except (TypeError,ValueError):continue
+                if not isinstance(completed,list) or len(completed)!=4 or not all(isinstance(k,str) for k in completed) or set(completed)!={"png","pdf","docx","epub"}:continue
+                if db.execute("SELECT COUNT(*) FROM publication WHERE site=? AND remote_id=?",(origin,rid)).fetchone()[0]!=1:continue
+                linked=db.execute("SELECT online_id FROM book_state WHERE id=?",(bid,)).fetchone()
+                if linked and linked["online_id"] not in (None,"",rid):continue
+                if db.execute("SELECT 1 FROM book_state WHERE online_id=? AND id<>?",(rid,bid)).fetchone():continue
+                db.execute("UPDATE publication SET status='published' WHERE site=? AND book_id=?",(origin,bid))
+                db.execute("INSERT INTO book_state(id,online_id) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET online_id=excluded.online_id",(bid,rid))
+                recovered+=1
+    return {"count":len(rows),"recovered":recovered}
 
 def publish_files(db,root,folder,b):
     desc,warn=read_description(folder)
@@ -2048,8 +2081,11 @@ def publication_run(db,a,progress=None,scope=None):
     with (scope.remote_lock if scope else contextlib.nullcontext()):
         verification=api.books(code,parallel=True,target_id=rid,progress=lambda n,t:report("verify",loaded=n,total=t)) if progress else api.books(code,parallel=True,target_id=rid)
     updated=next((r for r in verification if r["id"]==rid),None)
-    if not updated or not isinstance(updated.get("formats"),(dict,list)) or not all(k in updated["formats"] for k in ("pdf","docx","epub")) or not isinstance(updated.get("coverImage"),str) or not updated["coverImage"] or "placeholder" in updated["coverImage"].lower():
-        raise ManagerError("Загрузка завершена, но сайт не подтвердил все форматы. Проверьте админ-панель.")
+    if not updated or not publication_verified(remote_details(updated)):
+        info=remote_details(updated) if updated else {}
+        missing=[k.upper() for k in ("pdf","docx","epub") if k not in info.get("formats",[])]
+        if info.get("cover") is not True:missing.append("PNG")
+        raise ManagerError("Загрузка завершена, но сайт не подтвердил: "+", ".join(missing)+". Выполните синхронизацию; не загружайте книгу повторно.")
     # The existing API exposes records before all uploads. Do not claim atomic publication.
     with db:
         db.execute("UPDATE publication SET status='published' WHERE site=? AND book_id=?",(api.origin,b["id"]))

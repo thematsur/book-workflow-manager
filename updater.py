@@ -7,7 +7,7 @@ import shutil
 import tempfile
 import urllib.request
 
-VERSION = "1.3.9"
+VERSION = "1.3.10"
 RAW = "https://raw.githubusercontent.com/thematsur/book-workflow-manager/"
 FILES = ("Install.command", "Source/Info.plist", "Source/index.html", "Source/main.swift",
          "Source/manager.py", "Source/updater.py", "Source/translations.py", "Tests/test_manager.py",

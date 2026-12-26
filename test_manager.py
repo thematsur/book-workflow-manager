@@ -735,11 +735,14 @@ class TestManager(unittest.TestCase):
             def __init__(self):
                 self.created=False;self.sent=[];self.calls=[];self.book_calls=[]
                 self.uploads=[];self.completers=[];self.fail=set()
-                self.lose_complete=False;self.barrier=None
+                self.lose_complete=False;self.barrier=None;self.legacy_doc_key=False
             def entities(self,kind,language):return [{"id":kind,"name":"Example"}]
             def books(self,language,**kwargs):
                 self.book_calls.append(kwargs)
-                rows=[{"id":rid,"title":b["title"],"language":"az","formats":{k:"url" for k in self.sent},"coverImage":"/cover.png" if "png" in self.sent else "/placeholder.svg"}] if self.created else []
+                formats={k:"url" for k in self.sent}
+                if self.legacy_doc_key and "docx" in formats:
+                    del formats["docx"];formats["doc"]="/api/storage/r2/books/"+rid+"/"+rid+".docx"
+                rows=[{"id":rid,"title":b["title"],"language":"az","formats":formats,"coverImage":"/cover.webp" if "png" in self.sent else "/placeholder.svg"}] if self.created and language=="az" else []
                 if kwargs.get("progress"):kwargs["progress"](len(rows),len(rows))
                 return rows
             def json(self,path,payload):
@@ -775,6 +778,53 @@ class TestManager(unittest.TestCase):
         self.assertEqual(fake.book_calls[1]["target_id"],rid)
         self.assertTrue(any(e["stage"]=="files" and e["completed"]==4 for e in events))
         self.assertEqual(events[-1]["stage"],"verify")
+
+    def test_site_legacy_doc_key_requires_docx_url(self):
+        base={"formats":{"pdf":"/book.pdf","doc":"/book.docx?download=1","epub":"/book.epub"},"coverImage":"/cover.webp"}
+        self.assertEqual(m.remote_details(base)["formats"],["pdf","docx","epub"])
+        self.assertTrue(m.publication_verified(m.remote_details(base)))
+        for url in ("","/book.doc","/book.pdf",None,{},False):
+            formats=dict(base["formats"],doc=url)
+            self.assertFalse(m.publication_verified(m.remote_details(dict(base,formats=formats))))
+        self.assertFalse(m.publication_verified(m.remote_details(dict(base,formats=dict(base["formats"],pdf="")))))
+        self.assertFalse(m.publication_verified(m.remote_details(dict(base,coverImage="/placeholder.svg"))))
+        self.assertTrue(m.publication_verified(m.remote_details(dict(base,formats=["pdf","docx","epub"]))))
+
+    def test_publish_confirmed_with_site_doc_alias(self):
+        fake,args,rid=self.publication_fixture();fake.legacy_doc_key=True
+        with patch.object(m,"SiteAPI",return_value=fake):
+            self.assertEqual(m.publication_run(self.db,args)["id"],rid)
+        self.assertEqual(self.find()["online"]["status"],"published")
+        self.assertEqual(json.loads(self.db.execute("SELECT details FROM online_metadata WHERE id=?",(rid,)).fetchone()[0])["formats"],["pdf","docx","epub"])
+        self.assertEqual(sum(p=="/api/books" for p,_ in fake.calls),1)
+
+    def test_sync_recovers_previously_uploaded_book_without_writes(self):
+        fake,args,rid=self.publication_fixture();fake.legacy_doc_key=True
+        with patch.object(m,"SiteAPI",return_value=fake),patch.object(m,"publication_verified",return_value=False):
+            with self.assertRaises(m.ManagerError):m.publication_run(self.db,args)
+        self.assertEqual(self.find()["publication"],"verifying")
+        self.assertEqual(self.find()["online"]["status"],"publish-error")
+        sent=list(fake.calls);uploads=list(fake.uploads)
+        # A partial response cannot recover the book, nor can a different
+        # record with the same title. Keep the journal retry protection intact.
+        fake.sent.remove("epub")
+        self.assertEqual(m.api_sync(self.db,fake)["recovered"],0)
+        self.assertEqual(self.find()["publication"],"verifying")
+        fake.sent.append("epub")
+        real_books=fake.books
+        def other_book(language,**kwargs):
+            return [dict(row,id="different-id") for row in real_books(language,**kwargs)]
+        with patch.object(fake,"books",side_effect=other_book):
+            self.assertEqual(m.api_sync(self.db,fake)["recovered"],0)
+        self.assertEqual(self.find()["publication"],"verifying")
+        self.assertEqual(m.api_sync(self.db,fake)["recovered"],1)
+        self.assertEqual(self.find()["publication"],"published")
+        self.assertEqual(self.find()["online"]["id"],rid)
+        self.assertEqual(m.api_sync(self.db,fake)["recovered"],0)
+        self.assertEqual(fake.calls,sent);self.assertEqual(fake.uploads,uploads)
+        with patch.object(m,"SiteAPI",return_value=fake):
+            with self.assertRaises(m.ManagerError):m.publication_run(self.db,args)
+        self.assertEqual(fake.calls,sent)
 
     def test_parallel_publish_resume_only_failed_transfer(self):
         fake,args,rid=self.publication_fixture()
