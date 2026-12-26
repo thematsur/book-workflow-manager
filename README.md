@@ -8,7 +8,7 @@
     <img src="https://img.shields.io/badge/macOS-Intel%20%26%20Apple%20silicon-222222" alt="macOS Intel and Apple silicon">
     <img src="https://img.shields.io/badge/license-MIT-28634e" alt="MIT license">
   </p>
-  <p><b><a href="https://github.com/thematsur/book-workflow-manager/releases/tag/v1.5.0">Download version 1.5.0</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
+  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip">Download version 1.5.0</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
 </div>
 
 ## What it does
@@ -67,7 +67,7 @@ The application uses the pattern **Library → Language → Category → Book fo
 
 ### Install from GitHub
 
-1. [Download the 1.5.0 source ZIP from Releases](https://github.com/thematsur/book-workflow-manager/releases/tag/v1.5.0) and extract it.
+1. [Download the current source ZIP](https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip) and extract it.
 2. Open Terminal, type `cd ` (including the space), drag the extracted folder into the Terminal window, then press Return.
 3. Run:
 
