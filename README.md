@@ -4,7 +4,7 @@
 
 A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
 
-**Version 1.3.12** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+**Version 1.3.13** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
 
 ## Install (once)
 
@@ -134,6 +134,11 @@ Backend and JavaScript tests use local fixtures and simulated API replies only. 
 
 - Restored the Create PDF action in the missing PDF row of the book card.
 - Create a PNG website mockup from a JPG cover directly in the book card or from the selected books’ context menu. Import a compatible 8-bit RGB PSD once via Settings → Mockup template. The template must contain separate named Background, Shadows, Cover and Highlights layers with a flat front cover; complex PSD effects are not reproduced. The cover is stretched to the template dimensions. The extracted layers stay local. Automatic creation never overwrites existing PNGs. For manual edits, select Edit mockup in the PNG row; the editor previews the real composition, lets you stretch width and height, fit the full cover without cropping, drag or offset its placement, and reset to automatic sizing. Save replaces the current PNG only after checking its revision and retains the previous PNG as a hidden backup. Source JPGs are never changed.
+
+## What is new in 1.3.13
+
+- Word conversion now resolves temporary documents again by their unique input/output names after Save As, rather than closing a stale document reference. It explicitly confirms that only those temporary documents have been closed before accepting the conversion and opening another book.
+- A failed or unconfirmed Word automation attempt runs separate targeted cleanup and stops the queue rather than accumulating open Word documents. The original is retained; unrelated Word documents are never closed. Previously converted genuine DOCX files are skipped by the Word audit.
 
 ## What is new in 1.3.12
 

@@ -654,6 +654,11 @@ PNG, PDF, DOCX и EPUB будут отправлены на сайт. До тр�
 Не удалось проверить файл Word на сайте.|Could not check the Word file on the website.|Saytda Word faylını yoxlamaq mümkün olmadı.|Sitedeki Word dosyası kontrol edilemedi.
 Файл Word на сайте слишком большой или загрузка прервана.|Website Word file too large or download interrupted.|Saytdakı Word faylı çox böyükdür və ya endirmə kəsildi.|Sitedeki Word dosyası çok büyük veya indirme kesildi.
 
+Word не подтвердил закрытие временного документа.|Word did not confirm that the temporary document closed.|Word müvəqqəti sənədin bağlandığını təsdiqləmədi.|Word geçici belgenin kapandığını doğrulamadı.
+Word не подтвердил закрытие временного документа. Операция остановлена. Исходник сохранён. Проверьте окна Word.|Word did not confirm closure. Batch stopped. Original preserved. Check Word windows.|Word sənədin bağlandığını təsdiqləmədi. Əməliyyat dayandırıldı. Əsl fayl saxlanıldı. Word pəncərələrini yoxlayın.|Word belgenin kapandığını doğrulamadı. İşlem durduruldu. Orijinal korundu. Word pencerelerini kontrol edin.
+Word не завершил преобразование. Операция остановлена. Исходник сохранён. Проверьте окна Word.|Word did not complete conversion. Batch stopped. Original preserved. Check Word windows.|Word çevirməni tamamlamadı. Əməliyyat dayandırıldı. Əsl fayl saxlanıldı. Word pəncərələrini yoxlayın.|Word dönüştürmeyi tamamlamadı. İşlem durduruldu. Orijinal korundu. Word pencerelerini kontrol edin.
+Не удалось проверить созданный файл.|Could not verify the generated file.|Yaradılmış faylı yoxlamaq mümkün olmadı.|Oluşturulan dosya doğrulanamadı.
+
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

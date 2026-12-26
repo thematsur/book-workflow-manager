@@ -30,7 +30,7 @@ html:not(.connected) .website-only,html:not(.connected) [data-filter="published"
  <div class="brand"><div class="logo" aria-hidden="true"><svg viewBox="0 0 120 120"><rect x="5" y="5" width="110" height="110" rx="25" fill="#28634e"/><rect x="32" y="25" width="49" height="70" rx="5" fill="#e8f0eb"/><path d="M42 25V95" stroke="#abc8b9" stroke-width="3"/><path d="M51 43H71M51 52H71M51 61H64" stroke="#28634e" stroke-width="3" stroke-linecap="round"/><circle cx="84" cy="81" r="17" fill="#8bbd9e" stroke="#28634e" stroke-width="3"/><path d="M76 81L82 87L92 75" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div><div><strong>Book Workflow Manager</strong><small id="brand-site" class="hidden"></small></div></div>
  <div class="root" id="root-card"><b>Папка библиотеки</b><div class="root-path" id="root-path">Не выбрана</div><button id="choose-root">Выбрать папку…</button></div>
  <div class="side-scroll"><div class="side-label">Каталог</div><nav class="nav" id="base-nav"></nav><div class="website-only"><div class="side-label">Сайт</div><nav class="nav" id="website-nav"></nav></div><div class="side-label">Языки и категории</div><nav class="nav" id="langs"></nav><div class="side-label">Авторы</div><nav class="nav"><button id="authors-filter">Выбрать автора…</button></nav></div>
- <div class="side-footer nav hidden" aria-hidden="true"><button id="create-language">+ Язык / категория</button><button id="sync-settings">Интеграции</button><button id="sync-now"><span class="sync-dot" id="sync-dot"></span>Синхронизировать</button><button id="export-backup">Экспорт сведений</button><button id="import-backup">Импорт сведений</button><button id="theme-button">Оформление</button><button id="formats-button">Обязательные форматы</button><button id="language-button">Язык интерфейса</button><button id="update-button">Проверить обновления · 1.3.12</button></div>
+ <div class="side-footer nav hidden" aria-hidden="true"><button id="create-language">+ Язык / категория</button><button id="sync-settings">Интеграции</button><button id="sync-now"><span class="sync-dot" id="sync-dot"></span>Синхронизировать</button><button id="export-backup">Экспорт сведений</button><button id="import-backup">Импорт сведений</button><button id="theme-button">Оформление</button><button id="formats-button">Обязательные форматы</button><button id="language-button">Язык интерфейса</button><button id="update-button">Проверить обновления · 1.3.13</button></div>
 </aside>
 <div class="split" id="split-left" aria-label="Изменить ширину боковой панели"></div>
 <section class="main">
@@ -88,7 +88,7 @@ window.nativeProgress=function(id,event){
  }
  if(!$("sync-progress"))return;const p=$("sync-progress");p.textContent="Загружено книг: "+event.overall+" · "+String(event.language).toUpperCase()+" ("+event.loaded+" / "+(event.total||"—")+") · "+event.languageIndex+" / "+event.languageCount;const bar=$("sync-progress-bar");if(bar){bar.max=event.total||1;bar.value=event.loaded}
 };
-window.nativeResponse=function(id,r){const p=pending[id];if(!p)return;delete pending[id];r.ok?p.resolve(r):p.reject(Error(r.error||"Ошибка"))};
+window.nativeResponse=function(id,r){const p=pending[id];if(!p)return;delete pending[id];r.ok?p.resolve(r):p.reject(Object.assign(Error(r.error||"Ошибка"),{stopBatch:r.stopBatch===true}))};
 function request(action,extra){if(!native)return preview(action,extra||{});return new Promise((resolve,reject)=>{const id=SESSION+"-"+String(++seq);pending[id]={resolve,reject};try{window.webkit.messageHandlers.bookWorkflow.postMessage(Object.assign({id,action},extra||{}))}catch(e){delete pending[id];reject(e)}})}
 function status(b){return b.online&&b.online.status||"unknown"}
 function stateFilter(b,f){if(f==="all")return true;if(f==="ready"||f==="recent-ready")return ready(b);if(f==="publication-queue")return ready(b)&&!b.manualPublicationAt&&status(b)!=="published";if(f==="manual-published")return !!b.manualPublicationAt;if(f==="incomplete")return !ready(b);if(f==="ready-not-found")return ready(b)&&status(b)==="not-found";if(f==="duplicates")return !!b.duplicate;if(f==="issues")return !!(b.duplicate||(b.warnings||[]).length);if(f==="review")return status(b)==="review"||!!(b.online&&b.online.differences&&b.online.differences.length);return status(b)===f}
@@ -254,7 +254,7 @@ async function batchRun(title,items,job){
  try{
   for(let i=0;i<items.length&&!batchCancel;i++){
    const p=$("batch-progress"),bar=$("batch-bar");if(p)p.textContent=(i+1)+" / "+items.length+" · "+(items[i].title||items[i].path||"");if(bar)bar.value=i;
-   try{last=await job(items[i]);count++}catch(e){errors.push((items[i].title||items[i].path||"")+": "+e.message)}
+   try{last=await job(items[i]);count++}catch(e){errors.push((items[i].title||items[i].path||"")+": "+e.message);if(e.stopBatch===true)batchCancel=true}
   }
  }finally{closeModal();multi.clear();if(last&&last.path)selected=last.path;await refresh({detail:true,preserveView:true,scrollTop});busy=false}
  modal(title,'<p>Выполнено: '+count+' / '+items.length+'</p>'+(batchCancel?'<p>Операция остановлена.</p>':'')+(errors.length?'<div class="changes">'+errors.map(x=>'<div>'+esc(x)+'</div>').join("")+'</div>':''),'<button id="modal-cancel">Закрыть</button>');$("modal-cancel").onclick=closeModal;
@@ -746,7 +746,7 @@ window.nativeMenu=function(command){
  if(command==="history"){historyDialog();return}
  if(command==="file-stats"){fileStats();return}
  if(command==="export-zip"){if(native)exportZip();return}
- if(command==="about"){modal("О программе",'<p><b>Book Workflow Manager 1.3.12</b></p><p>Каталог и подготовка книг. Локальное хранение и открытый исходный код.</p>','<button id="modal-cancel">Закрыть</button>');$("modal-cancel").onclick=closeModal;return}
+ if(command==="about"){modal("О программе",'<p><b>Book Workflow Manager 1.3.13</b></p><p>Каталог и подготовка книг. Локальное хранение и открытый исходный код.</p>','<button id="modal-cancel">Закрыть</button>');$("modal-cancel").onclick=closeModal;return}
  if(command==="sync"&&!(data.integration&&data.integration.connected)){showToast("Сначала подключите сайт");return}
  const id=ids[command],el=id?$(id):null;
  if(el&&!el.disabled)el.click();else if(el&&scanning)showToast("Проверка файлов…");

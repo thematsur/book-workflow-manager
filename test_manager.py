@@ -318,9 +318,15 @@ class TestManager(unittest.TestCase):
             self.assertEqual(a.read_bytes(),original)
             self.assertEqual(argv[5],a.name)
             self.assertEqual(argv[6],a.stem)
+            self.assertEqual(argv[7],b.name)
+            self.assertEqual(a.stem,b.stem)
+            self.assertIn("close document currentName saving no",argv[2])
+            self.assertIn("return my closeOwned(ownedNames)",argv[2])
+            self.assertNotIn("active document",argv[2])
             self.assertFalse(b.exists())
             paths.append(a.parent)
             make_pdf(b)
+            return m.subprocess.CompletedProcess(argv,0,stdout=b"BWM_CLOSED\n")
         with patch.object(m,"find_word_application",return_value=Path("/Applications/Microsoft Word.app")), patch.object(m.Path,"home",return_value=home), patch.object(m.subprocess,"run",side_effect=fake_osascript), patch.object(m,"verify_created_pdf"):
             result=m.create_pdf(self.a)
         self.assertEqual(result["engine"],"Word")
@@ -335,14 +341,68 @@ class TestManager(unittest.TestCase):
         cache.mkdir(parents=True)
         pdf=self.a/(self.a.name+".pdf");pdf.unlink()
         doc=self.a/(self.a.name+".docx");original=doc.read_bytes()
+        calls=[]
         def failed_osascript(argv,**kwargs):
-            Path(argv[4]).write_bytes(b"partial")
-            raise m.subprocess.CalledProcessError(1,argv)
+            calls.append(argv)
+            if len(calls)==1:
+                Path(argv[4]).write_bytes(b"partial")
+                raise m.subprocess.CalledProcessError(1,argv)
+            self.assertEqual(argv[3:],calls[0][5:])
+            self.assertIn("return my closeOwned(argv)",argv[2])
+            return m.subprocess.CompletedProcess(argv,0,stdout=b"BWM_CLOSED\n")
         with patch.object(m,"find_word_application",return_value=Path("/Applications/Microsoft Word.app")), patch.object(m.Path,"home",return_value=home), patch.object(m.subprocess,"run",side_effect=failed_osascript):
-            with self.assertRaises(m.ManagerError):m.create_pdf(self.a)
+            with self.assertRaises(m.WordBatchStop):m.create_pdf(self.a)
+        self.assertEqual(len(calls),2)
         self.assertFalse(pdf.exists());self.assertEqual(doc.read_bytes(),original)
         self.assertEqual(list(cache.iterdir()),[])
         self.assertEqual(list(self.a.glob(".bookworkflow-pdf-*")),[])
+
+    def test_word_docx_save_as_reacquires_document_and_requires_close(self):
+        home=self.base/"MockHome"
+        cache=home/"Library"/"Containers"/"com.microsoft.Word"/"Data"/"Library"/"Caches"
+        cache.mkdir(parents=True)
+        doc=self.a/(self.a.name+".docx");make_cfb(doc);before=doc.read_bytes()
+        calls=[]
+        def fake_osascript(argv,**kwargs):
+            calls.append(argv)
+            staged=Path(argv[3]);output=Path(argv[4])
+            self.assertEqual(staged.suffix,".doc")
+            self.assertEqual(output.suffix,".docx")
+            self.assertEqual(staged.stem,output.stem)
+            self.assertEqual(argv[5:],[staged.name,staged.stem,output.name])
+            self.assertIn("save as document currentName",argv[2])
+            self.assertIn("set currentName to my findOwned(ownedNames)",argv[2])
+            self.assertIn("close document currentName saving no",argv[2])
+            self.assertIn('if currentName is "" then return "BWM_CLOSED"',argv[2])
+            self.assertNotIn("active document",argv[2])
+            self.assertEqual(staged.read_bytes(),before);make_docx(output)
+            return m.subprocess.CompletedProcess(argv,0,stdout=b"BWM_CLOSED\n")
+        with patch.object(m,"find_word_application",return_value=Path("/Applications/Microsoft Word.app")), patch.object(m.Path,"home",return_value=home), patch.object(m.subprocess,"run",side_effect=fake_osascript):
+            self.assertTrue(m.convert_word(self.a))
+        self.assertEqual(len(calls),1)
+        self.assertEqual(m.word_audit_item(self.a)["state"],"ok")
+        self.assertEqual(list(cache.iterdir()),[])
+        self.assertEqual(list(self.a.glob(".bookworkflow-converted-*.doc"))[0].read_bytes(),before)
+
+    def test_word_unconfirmed_close_blocks_conversion_and_batch(self):
+        home=self.base/"MockHome"
+        cache=home/"Library"/"Containers"/"com.microsoft.Word"/"Data"/"Library"/"Caches"
+        cache.mkdir(parents=True)
+        doc=self.a/(self.a.name+".docx");make_cfb(doc);before=doc.read_bytes()
+        calls=[]
+        def fake_osascript(argv,**kwargs):
+            calls.append(argv)
+            if len(calls)==1:
+                make_docx(Path(argv[4]))
+                return m.subprocess.CompletedProcess(argv,0,stdout=b"")
+            self.assertEqual(argv[3:],calls[0][5:])
+            raise m.subprocess.TimeoutExpired(argv,70)
+        with patch.object(m,"find_word_application",return_value=Path("/Applications/Microsoft Word.app")), patch.object(m.Path,"home",return_value=home), patch.object(m.subprocess,"run",side_effect=fake_osascript):
+            with self.assertRaises(m.WordBatchStop):m.convert_word(self.a)
+        self.assertEqual(len(calls),2)
+        self.assertEqual(doc.read_bytes(),before)
+        self.assertFalse(list(self.a.glob(".bookworkflow-converted-*")))
+        self.assertEqual(list(cache.iterdir()),[])
 
     def test_word_cache_rejects_missing_container_and_symlink(self):
         home=self.base/"MockHome";home.mkdir()

@@ -50,6 +50,10 @@ MAX_TEXT = 1024 * 1024
 class ManagerError(Exception):
     pass
 
+class WordBatchStop(ManagerError):
+    """The next document must not open until the user has checked Word."""
+    pass
+
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
@@ -1449,11 +1453,67 @@ def run_word_pdf(staged,output,work):
 def run_word_docx(staged,output,work):
     return run_word_export(staged,output,work,"docx")
 
+# Save As changes the document name and can invalidate a previously returned
+# Word document reference. Resolve it anew by the unique staged filename; never
+# close active document, every document, or an unrelated user document.
+WORD_DOCUMENT_HANDLERS = """on findOwned(ownedNames)
+tell application id "com.microsoft.Word"
+repeat with docIndex from 1 to (count of documents)
+set currentName to name of document docIndex as text
+if ownedNames contains currentName then return currentName
+end repeat
+end tell
+return ""
+end findOwned
+
+on closeOwned(ownedNames)
+if application id "com.microsoft.Word" is not running then return "BWM_CLOSED"
+with timeout of 40 seconds
+repeat 8 times
+set currentName to my findOwned(ownedNames)
+if currentName is "" then return "BWM_CLOSED"
+tell application id "com.microsoft.Word"
+close document currentName saving no
+end tell
+end repeat
+if my findOwned(ownedNames) is "" then return "BWM_CLOSED"
+end timeout
+error "BWM temporary document remains open"
+end closeOwned
+"""
+
+def word_export_script(kind):
+    fmt="format PDF" if kind=="pdf" else "format document default"
+    return WORD_DOCUMENT_HANDLERS+"""on run argv
+set src to POSIX file (item 1 of argv) as text
+set dst to POSIX file (item 2 of argv) as text
+set ownedNames to {item 3 of argv, item 4 of argv, item 5 of argv}
+if my findOwned(ownedNames) is not "" then error "BWM temporary name already open"
+with timeout of 270 seconds
+tell application id "com.microsoft.Word"
+open file name src
+end tell
+set currentName to my findOwned(ownedNames)
+if currentName is "" then error "BWM temporary document not found"
+tell application id "com.microsoft.Word"
+save as document currentName file name dst file format """+fmt+"""
+end tell
+end timeout
+return my closeOwned(ownedNames)
+end run"""
+
+def word_cleanup_script():
+    return WORD_DOCUMENT_HANDLERS+"""on run argv
+return my closeOwned(argv)
+end run"""
+
+def word_closed(result):
+    # osascript emits the value returned by the handler (not merely an exit code).
+    return getattr(result,"stdout",b"").strip()==b"BWM_CLOSED"
+
 def run_word_export(staged,output,work,kind):
     word=find_word_application()
     if word:
-        # Word can open and save inside its own app sandbox. It must never be
-        # asked to access the library or a different external file for every book.
         cache=word_cache_directory()
         try:
             temp=tempfile.TemporaryDirectory(prefix="BookWorkflowManager-"+kind.upper()+"-",dir=str(cache))
@@ -1461,35 +1521,31 @@ def run_word_export(staged,output,work,kind):
             raise ManagerError("Временная папка Word недоступна. Исходник сохранён.")
         with temp as directory:
             private=Path(directory)
-            word_staged=private/staged.name
-            word_output=private/output.name
+            # Allocate a new unguessably unique name for both Word representations.
+            # The old input and the new DOCX/PDF can have different document names.
+            stem="bwm-"+os.urandom(16).hex()
+            word_staged=private/(stem+staged.suffix)
+            word_output=private/(stem+output.suffix)
+            names=[word_staged.name,stem,word_output.name]
             shutil.copyfile(staged,word_staged)
-            script="""on run argv
-set src to POSIX file (item 1 of argv) as text
-set dst to POSIX file (item 2 of argv) as text
-tell application id "com.microsoft.Word"
-set expectedName to item 3 of argv
-set expectedStem to item 4 of argv
-set d to open file name src
-if d is missing value then set d to active document
-if (name of d as text) is not expectedName and (name of d as text) is not expectedStem then error "Wrong document opened"
-try
-save as d file name dst file format format PDF
-close d saving no
-on error errMsg number errNum
-try
-close d saving no
-end try
-error errMsg number errNum
-end try
-end tell
-end run"""
-            if kind=="docx":script=script.replace("format PDF","format document default")
-            subprocess.run(["/usr/bin/osascript","-e",script,str(word_staged),str(word_output),word_staged.name,word_staged.stem],timeout=300,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            try:
+                result=subprocess.run(["/usr/bin/osascript","-e",word_export_script(kind),str(word_staged),str(word_output)]+names,timeout=360,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                if not word_closed(result):raise ManagerError("Word не подтвердил закрытие временного документа.")
+            except (subprocess.SubprocessError,OSError,ManagerError):
+                # A failed or timed-out command may have already opened/saved
+                # the book. Run a separate, narrowly targeted cleanup command.
+                # Stop this batch even after successful cleanup; the initial
+                # failure may involve a protected-view window or unexpected name.
+                try:
+                    cleanup=subprocess.run(["/usr/bin/osascript","-e",word_cleanup_script()]+names,timeout=70,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                    if not word_closed(cleanup):raise ManagerError("Word не подтвердил закрытие временного документа.")
+                except (subprocess.SubprocessError,OSError,ManagerError):
+                    raise WordBatchStop("Word не подтвердил закрытие временного документа. Операция остановлена. Исходник сохранён. Проверьте окна Word.")
+                raise WordBatchStop("Word не завершил преобразование. Операция остановлена. Исходник сохранён. Проверьте окна Word.")
             if not is_regular(word_output) or not word_output.stat().st_size:
-                raise ManagerError("Не удалось проверить созданный PDF.")
-            # The final library-side staging directory is on the target volume,
-            # so the existing validation and exclusive rename remain unchanged.
+                raise ManagerError("Не удалось проверить созданный файл.")
+            # Only install validated output, after Word has confirmed all owned
+            # temporary documents are closed. Other documents remain untouched.
             shutil.copyfile(word_output,output)
         return "Word"
     libre=next((p for p in [Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),Path.home()/"Applications/LibreOffice.app/Contents/MacOS/soffice"] if p.is_file()),None)
@@ -2490,5 +2546,5 @@ def main():
         print(json.dumps({"ok":True,**localized_result(result,language)},ensure_ascii=False))
     except Exception as e:
         from translations import translate
-        print(json.dumps({"ok":False,"error":translate(str(e),language)},ensure_ascii=False))
+        print(json.dumps({"ok":False,"error":translate(str(e),language),"stopBatch":isinstance(e,WordBatchStop)},ensure_ascii=False))
 if __name__=="__main__": main()
