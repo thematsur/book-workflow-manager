@@ -30,7 +30,7 @@ html:not(.connected) .website-only,html:not(.connected) [data-filter="published"
  <div class="brand"><div class="logo" aria-hidden="true"><svg viewBox="0 0 120 120"><rect x="5" y="5" width="110" height="110" rx="25" fill="#28634e"/><rect x="32" y="25" width="49" height="70" rx="5" fill="#e8f0eb"/><path d="M42 25V95" stroke="#abc8b9" stroke-width="3"/><path d="M51 43H71M51 52H71M51 61H64" stroke="#28634e" stroke-width="3" stroke-linecap="round"/><circle cx="84" cy="81" r="17" fill="#8bbd9e" stroke="#28634e" stroke-width="3"/><path d="M76 81L82 87L92 75" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div><div><strong>Book Workflow Manager</strong><small id="brand-site" class="hidden"></small></div></div>
  <div class="root" id="root-card"><b>Папка библиотеки</b><div class="root-path" id="root-path">Не выбрана</div><button id="choose-root">Выбрать папку…</button></div>
  <div class="side-scroll"><div class="side-label">Каталог</div><nav class="nav" id="base-nav"></nav><div class="website-only"><div class="side-label">Сайт</div><nav class="nav" id="website-nav"></nav></div><div class="side-label">Языки и категории</div><nav class="nav" id="langs"></nav><div class="side-label">Авторы</div><nav class="nav"><button id="authors-filter">Выбрать автора…</button></nav></div>
- <div class="side-footer nav hidden" aria-hidden="true"><button id="create-language">+ Язык / категория</button><button id="sync-settings">Интеграции</button><button id="sync-now"><span class="sync-dot" id="sync-dot"></span>Синхронизировать</button><button id="export-backup">Экспорт сведений</button><button id="import-backup">Импорт сведений</button><button id="theme-button">Оформление</button><button id="formats-button">Обязательные форматы</button><button id="language-button">Язык интерфейса</button><button id="update-button">Проверить обновления · 1.3.11</button></div>
+ <div class="side-footer nav hidden" aria-hidden="true"><button id="create-language">+ Язык / категория</button><button id="sync-settings">Интеграции</button><button id="sync-now"><span class="sync-dot" id="sync-dot"></span>Синхронизировать</button><button id="export-backup">Экспорт сведений</button><button id="import-backup">Импорт сведений</button><button id="theme-button">Оформление</button><button id="formats-button">Обязательные форматы</button><button id="language-button">Язык интерфейса</button><button id="update-button">Проверить обновления · 1.3.12</button></div>
 </aside>
 <div class="split" id="split-left" aria-label="Изменить ширину боковой панели"></div>
 <section class="main">
@@ -288,8 +288,9 @@ function reviewImport(rows){
 function bulkDialog(event){
  if(!native||busy||scanning)return;
  const paths=selectionPaths().length?selectionPaths():selected?[selected]:[],books=data.books.filter(b=>paths.includes(b.path));if(!books.length)return;
- let actions=[["open","Открыть папку"],["edit","Изменить сведения"],["category","Изменить категорию"],["convert_word","Преобразовать в DOCX"],["create_pdf","Создать недостающие PDF"],["create_mockup","Создать недостающие мокапы"],["auto_fix","Автоисправление"],["embed_cover","Вставить / заменить обложку EPUB"],["correct","Исправить названия файлов"],["zip","Экспорт книг в ZIP"],["trash","Переместить в корзину"]];
+ let actions=[["open","Открыть папку"],["edit","Изменить сведения"],["category","Изменить категорию"],["word_audit","Проверить форматы Word"],["create_pdf","Создать недостающие PDF"],["create_mockup","Создать недостающие мокапы"],["auto_fix","Автоисправление"],["embed_cover","Вставить / заменить обложку EPUB"],["correct","Исправить названия файлов"],["zip","Экспорт книг в ZIP"],["trash","Переместить в корзину"]];
  if(books.some(b=>ready(b)&&!b.manualPublicationAt&&status(b)!=="published"))actions.splice(actions.length-1,0,["mark_manual","Отметить как опубликованные вручную"]);
+ if(books.length===1&&books[0].online&&books[0].online.id&&data.integration&&data.integration.adminUrl)actions.splice(actions.length-1,0,["check_site_word","Проверить Word на сайте"]);
  if(books.some(b=>b.manualPublicationAt))actions.splice(actions.length-1,0,["unmark_manual","Снять отметку о публикации"]);
  if(data.integration&&data.integration.adminUrl&&books.some(b=>!b.manualPublicationAt&&status(b)!=="published"))actions.splice(actions.length-1,0,["publish",books.length>1?"Опубликовать выбранные":"Опубликовать на сайте"]);
  actions=actions.filter(a=>a[0]!=="create_pdf"||books.some(canMakePDF)).filter(a=>a[0]!=="embed_cover"||books.some(canEmbed)).filter(a=>a[0]!=="create_mockup"||books.some(canMakeMockup));
@@ -311,6 +312,8 @@ function bulkDialog(event){
    if(action==="edit"){if(books.length===1)renameDialog(books[0]);else bulkRename(books);return}
    if(action==="category"){bulkCategory(books);return}
    if(action==="correct"){await correctFiles(paths,"name");return}
+   if(action==="word_audit"||action==="convert_word"){await wordAudit(books);return}
+   if(action==="check_site_word"){await checkSiteWord(books[0]);return}
    if(action==="create_pdf"){await batchPdf(books);return}
    if(action==="create_mockup"){await batchMockup(books);return}
    if(action==="auto_fix"){await autoFix(books,"all");return}
@@ -369,11 +372,11 @@ async function publishDialog(input){
  const jobs=books.map((b,i)=>{
   const r=result.items[i];if(!r||r.error)return {b,error:r&&r.error||"Не удалось подготовить книгу.",included:false};
   const site=entities[r.languageCode];
-  const authors=splitAuthors(r.author).map(name=>publicationMatch(site.authors,name)).filter(Boolean);
+  const authors=r.author?splitAuthors(r.author).map(name=>publicationMatch(site.authors,name)).filter(Boolean):(r.unknownAuthorIds||[]).length===1?r.unknownAuthorIds:[];
   return {b,r,included:true,authorIds:Array.from(new Set(authors)),categoryId:publicationMatch(site.categories,r.category),pages:Number(r.pages||0)};
  });
  let active=jobs.findIndex(j=>!j.error);
- const valid=j=>!j.error&&j.authorIds.length>=Math.max(1,splitAuthors(j.r.author).length)&&j.categoryId&&Number.isInteger(j.pages)&&j.pages>0&&j.pages<=1000000;
+ const valid=j=>!j.error&&(j.r.author?j.authorIds.length>=splitAuthors(j.r.author).length:j.authorIds.length===1&&(j.r.unknownAuthorIds||[]).includes(j.authorIds[0]))&&j.categoryId&&Number.isInteger(j.pages)&&j.pages>0&&j.pages<=1000000;
  modal("Опубликовать на сайте",'<div id="publish-review-list" style="max-height:190px;overflow:auto;border:1px solid var(--line);border-radius:8px"></div><div id="publish-review-editor"></div><p class="hint">PNG, PDF, DOCX и EPUB будут отправлены на сайт. До трёх книг одновременно. Запись может появиться до завершения загрузки. При сбое проверьте админ-панель.</p>','<button id="modal-cancel">Отмена</button><button id="publish-ok" class="primary">Опубликовать выбранные</button>');
  function drawList(){
   const list=$("publish-review-list"),scroll=list.scrollTop;list.innerHTML=jobs.map((j,i)=>'<div style="padding:8px;border-bottom:1px solid var(--line);'+(i===active?"background:var(--soft)":"")+'"><div class="row-actions" style="display:flex;align-items:center;gap:8px"><input type="checkbox" aria-label="Включить в публикацию" data-include="'+i+'" '+(j.included?"checked":"")+' '+(j.error?"disabled":"")+' style="width:auto"><button data-review="'+i+'" style="flex:1;text-align:left;white-space:normal">'+esc(j.b.title)+'</button><span class="'+(j.error?"status-invalid":valid(j)?"status-good":"hint")+'">'+(j.error?"Ошибка":valid(j)?"Готово":"Требуется выбор")+'</span></div>'+(j.error?'<div class="hint">'+esc(j.error)+'</div>':'')+'</div>').join("");
@@ -391,10 +394,10 @@ async function publishDialog(input){
   if(!j){editor.innerHTML="";return}
   if(j.error){editor.innerHTML='<p class="status-invalid">'+esc(j.error)+'</p>';return}
   const r=j.r,site=entities[r.languageCode];
-  const matches=site.authors.filter(x=>splitAuthors(r.author).some(name=>authorKey(x.name)===name||authorSimilar(name,x.name))||(r.aliases||[]).some(a=>authorKey(a)===authorKey(x.name)));
+  const matches=site.authors.filter(x=>(!r.author&&(r.unknownAuthorIds||[]).includes(x.id))||splitAuthors(r.author).some(name=>authorKey(x.name)===name||authorSimilar(name,x.name))||(r.aliases||[]).some(a=>authorKey(a)===authorKey(x.name)));
   const suggested=new Set(matches.map(x=>x.id));
   const authors=site.authors.slice().sort((a,b)=>Number(suggested.has(b.id))-Number(suggested.has(a.id))||a.name.localeCompare(b.name));
-  editor.innerHTML='<p><b>'+esc(j.b.title)+'</b><br><span class="hint">'+esc(j.b.author)+' · '+esc(j.b.category)+'</span></p><label class="label">Авторы на сайте</label><select id="publish-authors" multiple size="4" style="height:auto">'+authors.map(x=>option(x.id,x.name,j.authorIds.includes(x.id)?x.id:"")).join("")+'</select>'+(!r.author?'<p class="hint">В локальной книге автор не указан. Сайт пока требует выбрать автора.</p>':"")+(matches.length?'<p class="hint">Похожие имена: '+matches.slice(0,10).map(x=>esc(x.name)).join(", ")+'</p>':'<p class="hint">Автор не найден в списке сайта.</p>')+'<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="pub-add-author">+ Добавить автора</button><button id="pub-author-browser">В браузере</button><button id="pub-refresh-authors">Обновить список авторов</button></div><label class="label">Категория на сайте</label><select id="publish-category">'+option("","Выберите",j.categoryId)+site.categories.map(x=>option(x.id,x.name,j.categoryId)).join("")+'</select><label class="label">Количество страниц</label><input id="publish-pages" type="number" min="1" max="1000000" value="'+(j.pages||"")+'">'+(r.resume?'<p class="hint">Продолжение незавершённой публикации.</p>':'');
+  editor.innerHTML='<p><b>'+esc(j.b.title)+'</b><br><span class="hint">'+esc(j.b.author)+' · '+esc(j.b.category)+'</span></p><label class="label">Авторы на сайте</label><select id="publish-authors" multiple size="4" style="height:auto">'+authors.map(x=>option(x.id,x.name,j.authorIds.includes(x.id)?x.id:"")).join("")+'</select>'+(!r.author?'<p class="hint">В локальной книге автор не указан. Выберите неизвестного автора на сайте.</p>':"")+(matches.length?'<p class="hint">Похожие имена: '+matches.slice(0,10).map(x=>esc(x.name)).join(", ")+'</p>':'<p class="hint">Автор не найден в списке сайта.</p>')+'<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="pub-add-author">+ Добавить автора</button><button id="pub-author-browser">В браузере</button><button id="pub-refresh-authors">Обновить список авторов</button></div><label class="label">Категория на сайте</label><select id="publish-category">'+option("","Выберите",j.categoryId)+site.categories.map(x=>option(x.id,x.name,j.categoryId)).join("")+'</select><label class="label">Количество страниц</label><input id="publish-pages" type="number" min="1" max="1000000" value="'+(j.pages||"")+'">'+(r.resume?'<p class="hint">Продолжение незавершённой публикации.</p>':'');
   $("publish-authors").onchange=()=>{const current=Array.from($("publish-authors").selectedOptions).map(x=>x.value).filter(Boolean);j.authorIds=j.authorIds.filter(id=>current.includes(id)).concat(current.filter(id=>!j.authorIds.includes(id)));drawList()};
   $("publish-category").onchange=()=>{j.categoryId=$("publish-category").value;drawList()};
   $("publish-pages").oninput=()=>{j.pages=Number($("publish-pages").value);drawList()};
@@ -405,7 +408,7 @@ async function publishDialog(input){
    try{
     const response=await request("publish_authors",{language:code});entities[code].authors=response.authors;
     for(const item of jobs.filter(x=>!x.error&&x.r.languageCode===code)){
-     item.authorIds=item.authorIds.filter(id=>response.authors.some(a=>a.id===id));
+     item.authorIds=item.authorIds.filter(id=>response.authors.some(a=>a.id===id));item.r.unknownAuthorIds=response.unknownAuthorIds||[];if(!item.r.author&&item.r.unknownAuthorIds.length===1)item.authorIds=item.r.unknownAuthorIds.slice();
      for(const name of splitAuthors(item.r.author)){const id=publicationMatch(response.authors,name);if(id&&!item.authorIds.includes(id)&&item.authorIds.length<splitAuthors(item.r.author).length)item.authorIds.push(id)}
     }
     draw();showToast("Список авторов обновлён")
@@ -529,6 +532,34 @@ async function batchPdf(books){
  if(!await confirmDialog("Создать недостающие PDF",'<p>Книг для преобразования: '+eligible.length+' / '+books.length+'</p><p>Microsoft Word (или LibreOffice, если Word не установлен). Исходники и существующие PDF не изменяются. Проверьте оформление созданных файлов.</p>',"Создать PDF"))return;
  await batchRun("Создание PDF",eligible,b=>request("create_pdf",{path:b.path}))
 }
+async function wordAudit(books){
+ if(!native||busy||scanning||!books.length)return;
+ if(descDirty&&!await ensureDescription())return;
+ let items=[];busy=true;
+ modal("Проверить форматы Word",'<p id="word-audit-progress">Проверка файлов…</p><progress id="word-audit-bar" max="'+books.length+'" value="0" style="width:100%"></progress>','');$("modal-x").hidden=true;
+ try{
+  for(let i=0;i<books.length;i+=200){
+   const r=await request("word_audit",{paths:books.slice(i,i+200).map(b=>b.path)});
+   items.push(...r.items);$("word-audit-progress").textContent=items.length+" / "+books.length;$("word-audit-bar").value=items.length;
+  }
+ }catch(e){infoError(e);return}finally{busy=false;closeModal()}
+ const groups={ok:0,rename:0,convert:0,review:0,missing:0};
+ items.forEach(x=>groups[x.state]++);
+ const eligible=items.filter(x=>["rename","convert"].includes(x.state));
+ const issues=items.filter(x=>["rename","convert","review"].includes(x.state));
+ modal("Проверить форматы Word",'<p>Настоящие DOCX: '+groups.ok+'</p><p>Нужно исправить расширение: '+groups.rename+'</p><p>Нужно преобразовать DOC в DOCX: '+groups.convert+'</p><p>Требуется ручная проверка: '+groups.review+' · Нет Word: '+groups.missing+'</p><div class="modal-list" style="max-height:240px">'+issues.map(x=>'<div style="padding:6px"><b>'+esc(x.path)+'</b><br><span class="hint">'+esc(x.name||"")+' · '+esc((x.actual||"").toUpperCase())+' · '+esc(x.reason||"DOC → DOCX")+'</span></div>').join("")+'</div><p class="hint">Настоящие DOC будут преобразованы через Word или LibreOffice. Исходники сохраняются скрытыми резервными копиями. Проверьте оформление. На сайте ничего не изменится.</p>','<button id="modal-cancel">Закрыть</button>'+(eligible.length?'<button id="word-convert-all" class="primary">Преобразовать в DOCX ('+eligible.length+')</button>':''));
+ $("modal-cancel").onclick=closeModal;
+ if($("word-convert-all"))$("word-convert-all").onclick=async()=>{closeModal();if(await confirmDialog("Преобразовать в DOCX?",'<p>Книг: '+eligible.length+'</p><p>Закройте документы Word. Сначала проверьте несколько книг. Исходники будут сохранены.</p>',"Преобразовать"))await batchRun("Преобразовать в DOCX",eligible,b=>request("convert_word",{path:b.path,stamp:b.stamp}))};
+}
+async function checkSiteWord(b){
+ if(busy||scanning)return;busy=true;
+ modal("Проверить Word на сайте",'<p>Загрузка и проверка файла…</p>','');$("modal-x").hidden=true;
+ try{
+  const r=await request("check_site_word",{path:b.path});closeModal();
+  modal("Проверить Word на сайте",'<p><b>'+esc(b.title)+'</b></p><p>Расширение: '+esc(r.extension)+'</p><p>Формат содержимого: '+esc(r.actual.toUpperCase())+'</p><p>'+esc(r.issue||"Структура распознана.")+'</p><p class="hint">Файл на сайте не изменён. При необходимости замените его через редактирование существующей книги в админ-панели.</p>','<button id="modal-cancel">Закрыть</button><button id="review-site">Открыть сайт</button>');
+  $("modal-cancel").onclick=closeModal;$("review-site").onclick=()=>request("site_login",{url:data.integration.adminUrl}).catch(infoError)
+ }catch(e){closeModal();infoError(e)}finally{busy=false}
+}
 async function autoFix(books,code){
  if(!native||busy||scanning||!books.length)return;
  if(descDirty&&!await ensureDescription())return;
@@ -574,7 +605,7 @@ async function syncSettings(){try{const s=await request("settings");modal("Ин�
  $("modal-cancel").onclick=closeModal;$("disconnect-site").onclick=async()=>{if(await confirmDialog("Отключить сайт?","<p>Будет очищена только локальная связь с сайтом.</p>","Отключить")){await request("disconnect_site");autoSync=false;try{localStorage.setItem("bwm-auto-sync","0")}catch(e){}await refresh();}};$("test-sync").onclick=async()=>{let url=$("sync-url").value,key=$("sync-key").value,view=$("sync-view").value;try{if(key.trim()||url!==s.url||view!==s.view||$("site-name").value!==(s.name||"")){await request("sync_config",{url,key,view,name:$("site-name").value});await refresh();}autoSync=$("auto-sync").checked;try{localStorage.setItem("bwm-auto-sync",autoSync?"1":"0")}catch(e){}closeModal();await synchronize()}catch(e){infoError(e)}}}catch(e){infoError(e)}}
 async function synchronize(){if(syncWorking||busy||scanning)return;syncWorking=true;$("sync-now").disabled=true;const admin=!!(data.integration&&data.integration.adminUrl);if(admin){busy=true;modal("Синхронизация",'<p id="sync-progress">Загрузка каталога сайта…</p><progress id="sync-progress-bar" style="width:100%"></progress><p class="hint">Предыдущий каталог сохранится, если загрузка прервётся.</p>','');$("modal-x").hidden=true}try{const r=await request(admin?"api_sync":"sync");await refresh({detail:false});showToast("Опубликованный каталог обновлён: "+r.count+" книг"+(r.recovered?" · Подтверждено: "+r.recovered:""))}catch(e){infoError(e)}finally{if(admin){closeModal();busy=false}syncWorking=false;$("sync-now").disabled=false}}
 function linkDialog(b){modal("Сопоставление с онлайн-каталогом",'<label class="label">Поиск на сайте</label><input id="online-query" value="'+esc(b.title)+'"><div class="modal-list" id="online-list"></div><p>Выберите опубликованную книгу при совпадении издания и языка.</p>','<button id="clear-link">Снять привязку</button><button id="modal-cancel">Отмена</button>');
- let serial=0;async function query(){const token=++serial;try{const r=await request("online_search",{query:$("online-query").value});if(token!==serial||!$("online-list"))return;$("online-list").innerHTML=r.rows.length?r.rows.map(x=>'<button data-online="'+esc(x.id)+'"><b>'+esc(x.title)+'</b><small style="display:block;color:var(--muted)">'+esc(x.author)+" · "+esc(x.language)+'</small></button>').join(""):"<p>Совпадений нет</p>";$("online-list").querySelectorAll("[data-online]").forEach(x=>x.onclick=async()=>{try{await request("link_online",{path:b.path,online_id:x.dataset.online});closeModal();await refresh();showToast("Книга сопоставлена")}catch(e){infoError(e)}})}catch(e){infoError(e)}} $("online-query").oninput=query;query();$("modal-cancel").onclick=closeModal;$("clear-link").onclick=async()=>{try{await request("link_online",{path:b.path,online_id:""});closeModal();await refresh();showToast("Привязка снята")}catch(e){infoError(e)}}}
+ let serial=0;async function query(){const token=++serial;try{const r=await request("online_search",{query:$("online-query").value});if($("online-query").value===b.title&&b.online&&b.online.candidates){const known=b.online.candidates.filter(x=>!r.rows.some(y=>y.id===x.id));r.rows=known.concat(r.rows)}if(token!==serial||!$("online-list"))return;$("online-list").innerHTML=r.rows.length?r.rows.map(x=>'<button data-online="'+esc(x.id)+'"><b>'+esc(x.title)+'</b><small style="display:block;color:var(--muted)">'+esc(x.author)+" · "+esc(x.language)+'</small></button>').join(""):"<p>Совпадений нет</p>";$("online-list").querySelectorAll("[data-online]").forEach(x=>x.onclick=async()=>{try{await request("link_online",{path:b.path,online_id:x.dataset.online});closeModal();await refresh();showToast("Книга сопоставлена")}catch(e){infoError(e)}})}catch(e){infoError(e)}} $("online-query").oninput=query;query();$("modal-cancel").onclick=closeModal;$("clear-link").onclick=async()=>{try{await request("link_online",{path:b.path,online_id:""});closeModal();await refresh();showToast("Привязка снята")}catch(e){infoError(e)}}}
 async function onlineReview(b){
  if(busy||scanning)return;
  const fields={title:"Название",author:"Авторы",category:"Категория",language:"Язык",pdf:"PDF",docx:"DOCX",epub:"EPUB",png:"PNG"};
@@ -709,12 +740,13 @@ window.nativeMenu=function(command){
  if(command==="mockup-template"){mockupSettingsDialog();return}
  if(command==="authors"){authorDialog();return}
  if(command==="bulk"){bulkDialog();return}
+ if(command==="word-audit"){wordAudit(currentResults());return}
  if(command==="auto-fix"){autoFix(currentResults(),"all");return}
  if(command==="create-pdfs"){batchPdf(currentResults());return}
  if(command==="history"){historyDialog();return}
  if(command==="file-stats"){fileStats();return}
  if(command==="export-zip"){if(native)exportZip();return}
- if(command==="about"){modal("О программе",'<p><b>Book Workflow Manager 1.3.11</b></p><p>Каталог и подготовка книг. Локальное хранение и открытый исходный код.</p>','<button id="modal-cancel">Закрыть</button>');$("modal-cancel").onclick=closeModal;return}
+ if(command==="about"){modal("О программе",'<p><b>Book Workflow Manager 1.3.12</b></p><p>Каталог и подготовка книг. Локальное хранение и открытый исходный код.</p>','<button id="modal-cancel">Закрыть</button>');$("modal-cancel").onclick=closeModal;return}
  if(command==="sync"&&!(data.integration&&data.integration.connected)){showToast("Сначала подключите сайт");return}
  const id=ids[command],el=id?$(id):null;
  if(el&&!el.disabled)el.click();else if(el&&scanning)showToast("Проверка файлов…");

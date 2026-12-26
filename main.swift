@@ -140,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         command(catalog,"Синхронизировать","sync")
         command(catalog,"Действия с книгами","bulk")
         command(catalog,"Автоисправление","auto-fix")
+        command(catalog,"Проверить форматы Word","word-audit")
         command(catalog,"Создать недостающие PDF","create-pdfs")
         command(catalog,"История изменений","history")
         command(catalog,"Статистика файлов","file-stats")

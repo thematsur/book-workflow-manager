@@ -482,6 +482,91 @@ class TestManager(unittest.TestCase):
         self.assertEqual(self.find(self.root/r["path"])["progress"],13)
         with self.assertRaises(m.ManagerError):m.locate(self.root,"../bad/thing")
         with self.assertRaises(m.ManagerError):m.dispatch(self.db,{"action":"create","language":"English","category":"Literature","title":"bad/name"})
+    def test_word_audit_convert_and_backup(self):
+        word=self.a/(self.a.name+".docx")
+        make_cfb(word)
+        original=word.read_bytes()
+        rel=str(self.a.relative_to(self.root))
+        audit=m.word_audit(self.root,[rel])["items"][0]
+        self.assertEqual((audit["state"],audit["actual"]),("convert","doc"))
+        def fake_convert(staged,output,work):
+            self.assertEqual(staged.suffix,".doc")
+            self.assertEqual(staged.read_bytes(),original)
+            make_docx(output)
+        with patch.object(m,"run_word_docx",side_effect=fake_convert):
+            self.assertTrue(m.convert_word(self.a,audit["stamp"]))
+        self.assertEqual(m.word_audit_item(self.a)["state"],"ok")
+        backups=list(self.a.glob(".bookworkflow-converted-*.doc"))
+        self.assertEqual(len(backups),1)
+        self.assertEqual(backups[0].read_bytes(),original)
+        with self.assertRaises(m.ManagerError):m.convert_word(self.a,audit["stamp"])
+        make_cfb(word)
+        with patch.object(m,"run_word_docx",side_effect=lambda src,dst,work:dst.write_bytes(b"bad")):
+            with self.assertRaises(m.ManagerError):m.convert_word(self.a)
+        self.assertEqual(word.read_bytes(),original)
+        (self.a/"~$open.docx").write_bytes(b"locked")
+        self.assertEqual(m.word_audit_item(self.a)["state"],"review")
+        with self.assertRaises(m.ManagerError):m.convert_word(self.a)
+
+    def test_placeholder_authors_and_doc_equivalence(self):
+        folder=self.a.parent/"Anonymous study";populate(folder)
+        m.site_config(self.db,{"url":"https://www.example.org"})
+        b=m.book_record(self.root,folder)
+        class Site:
+            def books(self,language):
+                return [{"id":"anonymous","title":"Anonymous study","language":"az","authors":["Unknown author"],"category":folder.parent.name,"formats":{"pdf":"/book.pdf","doc":"/book.doc","epub":"/book.epub"},"coverImage":"/cover.png"}] if language=="az" else []
+        m.api_sync(self.db,Site())
+        row=self.find(folder)
+        self.assertEqual(row["online"]["status"],"published")
+        self.assertEqual(row["online"]["differences"],[])
+        self.assertEqual(self.db.execute("SELECT online_id FROM book_state WHERE id=?",(b["id"],)).fetchone()[0],"anonymous")
+        plan=m.online_reconcile(self.db,self.root,folder,row,{"onlineId":"anonymous"})
+        self.assertEqual(plan["old"],plan["new"])
+        self.assertEqual(m.effective_authors(["Unknown author","Author"]),["Unknown author","Author"])
+        self.assertFalse(m.publication_verified(m.remote_details(Site().books("az")[0])))
+
+    def test_similarity_and_ambiguous_remote_duplicates(self):
+        self.assertTrue(m.possible_duplicate("İmam Musa Sədr","Imam Musa Sedr"))
+        self.assertTrue(m.possible_duplicate("İmam Musa Sədr","İmam Musa Səd","Əbazəri",["Əbazəri"]))
+        self.assertFalse(m.possible_duplicate("İmam Musa Sədr 1","İmam Musa Sədr 2","Əbazəri",["Əbazəri"]))
+        with self.db:
+            m.put_setting(self.db,"last_sync",m.now())
+            self.db.execute("INSERT INTO online_books VALUES(?,?,?,?)",("a","Aile numunesi","Nümunə Müəllif","az"))
+        self.assertEqual(self.find()["online"]["status"],"review")
+        with self.db:self.db.execute("INSERT INTO online_books VALUES(?,?,?,?)",("b","Ailə nümunəsi","Nümunə Müəllif","az"))
+        self.assertEqual(self.find()["online"]["status"],"review")
+        self.assertEqual(len(self.find()["online"]["candidates"]),2)
+
+    def test_publication_rejects_similar_title_in_fresh_catalog(self):
+        fake,args,rid=self.publication_fixture()
+        with patch.object(m,"SiteAPI",return_value=fake),patch.object(fake,"books",return_value=[{"id":"existing","title":"Aile numunesi","language":"az","authors":["Nümunə Müəllif"]}]):
+            with self.assertRaises(m.ManagerError):m.publication_run(self.db,args)
+        self.assertFalse(any(path=="/api/books" for path,_ in fake.calls))
+        self.assertFalse(self.db.execute("SELECT * FROM publication").fetchall())
+
+    def test_site_word_read_only_inspects_actual_format(self):
+        m.site_config(self.db,{"url":"https://www.example.org"})
+        b=self.find()
+        url="/api/storage/r2/books/id/book.docx"
+        class Site:
+            def books(self,language):
+                return [{"id":"book","title":b["title"],"language":"az","authors":[b["author"]],"formats":{"doc":url}}] if language=="az" else []
+        m.api_sync(self.db,Site())
+        path=self.base/"example.doc";make_cfb(path)
+        class Response(io.BytesIO):pass
+        class Opener:
+            def open(self,request,timeout):
+                self_request=request
+                assert self_request.get_method()=="GET"
+                assert not self_request.get_header("Cookie")
+                return Response(path.read_bytes())
+        with patch.object(m.urllib.request,"build_opener",return_value=Opener()):
+            result=m.check_site_word(self.db,self.find())
+        self.assertEqual((result["actual"],result["extension"]),("doc",".docx"))
+        url="https://untrusted.example/book.docx"
+        m.api_sync(self.db,Site())
+        with self.assertRaises(m.ManagerError):m.check_site_word(self.db,self.find())
+
     def test_word_detection_and_bulk_extension(self):
         p=self.a/(self.a.name+".docx")
         make_cfb(p,theme=True)
@@ -917,7 +1002,7 @@ class TestManager(unittest.TestCase):
             self.assertEqual(result["published"],2);self.assertEqual(result["failed"],1)
             self.assertFalse(result["results"][1]["ok"])
             self.assertEqual(len(site.created),3)
-            self.assertEqual(site.book_calls.count(None),1)
+            self.assertEqual(site.book_calls.count(None),3)  # Each creation uses a new catalog.
             self.assertCountEqual(site.entity_calls,[("authors","az"),("categories","az")])
             self.assertGreaterEqual(site.peak_books,2)
             self.assertLessEqual(site.peak,6)

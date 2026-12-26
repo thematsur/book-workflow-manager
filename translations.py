@@ -632,6 +632,28 @@ PNG, PDF, DOCX и EPUB будут отправлены на сайт. До тр�
 Сведения обновлены|Details updated|Məlumatlar yeniləndi|Bilgiler güncellendi
 Выберите всех авторов, категорию и количество страниц.|Select all authors, category and page count.|Bütün müəllifləri, kateqoriyanı və səhifə sayını seçin.|Tüm yazarları, kategoriyi ve sayfa sayısını seçin.
 В локальной книге автор не указан. Сайт пока требует выбрать автора.|The local book has no author. The website currently requires an author selection.|Yerli kitabda müəllif göstərilməyib. Saytda hələ müəllif seçmək tələb olunur.|Yerel kitapta yazar belirtilmemiş. Site şimdilik yazar seçimi gerektiriyor.
+Проверить форматы Word|Check Word formats|Word formatlarını yoxla|Word biçimlerini denetle
+Проверить Word на сайте|Check Word on website|Saytda Word faylını yoxla|Sitedeki Word dosyasını denetle
+Настоящие DOCX:|Real DOCX:|Həqiqi DOCX:|Gerçek DOCX:
+Нужно исправить расширение:|Extension correction needed:|Uzantı düzəldilməlidir:|Uzantı düzeltilmeli:
+Нужно преобразовать DOC в DOCX:|DOC to DOCX conversion needed:|DOC-u DOCX-ə çevirmək lazımdır:|DOC biçimi DOCX biçimine dönüştürülmeli:
+Требуется ручная проверка:|Manual review required:|Əl ilə yoxlama tələb olunur:|Elle kontrol gerekli:
+Нет Word:|No Word file:|Word faylı yoxdur:|Word dosyası yok:
+Настоящие DOC будут преобразованы через Word или LibreOffice. Исходники сохраняются скрытыми резервными копиями. Проверьте оформление. На сайте ничего не изменится.|Real DOC files will be converted using Word or LibreOffice. Original files are kept as hidden backups. Check formatting. Nothing changes on the website.|Həqiqi DOC faylları Word və ya LibreOffice ilə çevriləcək. Əsli gizli ehtiyat nüsxə kimi saxlanılır. Tərtibatı yoxlayın. Saytda heç nə dəyişməyəcək.|Gerçek DOC dosyaları Word veya LibreOffice ile dönüştürülür. Orijinaller gizli yedek olarak saklanır. Biçimlendirmeyi kontrol edin. Site değişmez.
+Закройте документы Word. Сначала проверьте несколько книг. Исходники будут сохранены.|Close Word documents. Test a few books first. Originals will be preserved.|Word sənədlərini bağlayın. Əvvəlcə bir neçə kitabı yoxlayın. Əsllər saxlanacaq.|Word belgelerini kapatın. Önce birkaç kitabı deneyin. Orijinaller korunacak.
+Загрузка и проверка файла…|Downloading and checking file…|Fayl endirilir və yoxlanılır…|Dosya indiriliyor ve kontrol ediliyor…
+Расширение:|Extension:|Uzantı:|Uzantı:
+Формат содержимого:|Content format:|Məzmun formatı:|İçerik biçimi:
+Структура распознана.|Structure recognized.|Struktur tanındı.|Yapı tanındı.
+Файл на сайте не изменён. При необходимости замените его через редактирование существующей книги в админ-панели.|The website file has not changed. If necessary, replace it by editing the existing book in the admin panel.|Saytdakı fayl dəyişdirilməyib. Lazım gələrsə, admin panelində mövcud kitabı redaktə edərək faylı əvəz edin.|Sitedeki dosya değişmedi. Gerekirse yönetim panelindeki mevcut kitabı düzenleyerek dosyayı değiştirin.
+В локальной книге автор не указан. Выберите неизвестного автора на сайте.|The local book has no author. Choose the unknown author on the website.|Yerli kitabda müəllif göstərilməyib. Saytda naməlum müəllifi seçin.|Yerel kitapta yazar belirtilmemiş. Sitede bilinmeyen yazarı seçin.
+Для книги без автора выберите неизвестного автора на сайте.|For a book without an author, choose the unknown author on the website.|Müəllifsiz kitab üçün saytda naməlum müəllifi seçin.|Yazarsız kitap için sitede bilinmeyen yazarı seçin.
+На сайте уже есть похожая книга. Синхронизируйте каталог и сопоставьте существующую запись:|A similar book exists on the website. Sync the catalog and link the existing record:|Saytda oxşar kitab var. Kataloqu sinxronlaşdırın və mövcud qeydlə uyğunlaşdırın:|Sitede benzer kitap var. Kataloğu eşitleyin ve mevcut kayıtla eşleştirin:
+Сначала синхронизируйте каталог и сопоставьте книгу с сайтом.|Sync the catalog and link the book to the website first.|Əvvəlcə kataloqu sinxronlaşdırın və kitabı saytla uyğunlaşdırın.|Önce kataloğu eşitleyin ve kitabı siteyle eşleştirin.
+Неизвестный адрес файла Word на сайте.|Unrecognized Word file address on website.|Saytda Word faylının ünvanı tanınmadı.|Sitedeki Word dosyasının adresi tanınmadı.
+Не удалось проверить файл Word на сайте.|Could not check the Word file on the website.|Saytda Word faylını yoxlamaq mümkün olmadı.|Sitedeki Word dosyası kontrol edilemedi.
+Файл Word на сайте слишком большой или загрузка прервана.|Website Word file too large or download interrupted.|Saytdakı Word faylı çox böyükdür və ya endirmə kəsildi.|Sitedeki Word dosyası çok büyük veya indirme kesildi.
+
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

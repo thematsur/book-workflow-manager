@@ -4,7 +4,7 @@
 
 A local-first macOS application for organizing a book collection and tracking the preparation of its files. It indexes your existing folders without importing or duplicating books.
 
-**Version 1.3.11** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
+**Version 1.3.12** · macOS 10.15+ (Intel), macOS 11+ (Apple silicon). Swift/AppKit, WebKit, Python 3.7+ and SQLite 3.24+. Native build on macOS required; no third-party Python packages.
 
 ## Install (once)
 
@@ -134,6 +134,13 @@ Backend and JavaScript tests use local fixtures and simulated API replies only. 
 
 - Restored the Create PDF action in the missing PDF row of the book card.
 - Create a PNG website mockup from a JPG cover directly in the book card or from the selected books’ context menu. Import a compatible 8-bit RGB PSD once via Settings → Mockup template. The template must contain separate named Background, Shadows, Cover and Highlights layers with a flat front cover; complex PSD effects are not reproduced. The cover is stretched to the template dimensions. The extracted layers stay local. Automatic creation never overwrites existing PNGs. For manual edits, select Edit mockup in the PNG row; the editor previews the real composition, lets you stretch width and height, fit the full cover without cropping, drag or offset its placement, and reset to automatic sizing. Save replaces the current PNG only after checking its revision and retains the previous PNG as a hidden backup. Source JPGs are never changed.
+
+## What is new in 1.3.12
+
+- Catalog → Check Word formats audits the current filtered books or the selection from the context menu. It distinguishes true DOCX, actual legacy DOC, mislabeled DOCX, and files requiring manual attention. Bulk DOC conversion uses Microsoft Word or LibreOffice, verifies the resulting Word structure, leaves the original hidden as a correctly suffixed backup, and never overwrites an unrelated file. Check the formatting of sample books first.
+- Treat explicit unknown-author labels in four languages as equivalent to an authorless local book. The publication dialog selects a unique matching website placeholder if present. Do not add its name to local filenames. DOC and DOCX count as the same editable document type for catalog comparison, but newly published files must be real DOCX.
+- Refresh the entire language catalog immediately before each creation, including batch publication, and block close title variants. Use the review dialog to manually match ambiguous records instead of republishing. Existing exact-ID links remain intact.
+- Right-click a matched book → Check Word on website: download and inspect its actual Word structure using public storage, limited to 100 MB per file. This is read-only. Replace any problematic file through editing the existing website record; the application does not automatically overwrite server files.
 
 ## What is new in 1.3.11
 

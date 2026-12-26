@@ -58,6 +58,46 @@ def norm(s):
     s = re.sub(r"[\W_]+", " ", s, flags=re.UNICODE)
     return " ".join(s.split())
 
+# Only use loose comparisons to flag candidates, never to silently merge titles.
+def loose_title(s):
+    n=unicodedata.normalize("NFKD",norm(s)).translate(str.maketrans({"ə":"e","ё":"е"}))
+    return "".join(c for c in n if c.isalnum())
+
+UNKNOWN_AUTHORS={norm(x) for x in (
+    "Unknown author","Author unknown","No author","Anonymous",
+    "Naməlum müəllif","Müəllif naməlum","Müəllifi naməlum","Müəllif naməlumdur","Müəllif məlum deyil","Müəllif göstərilməyib","Müəllif qeyd edilməyib",
+    "Bilinmeyen yazar","Bilinmeyen müellif","Yazar bilinmiyor","Yazarı bilinmiyor","Yazar belirtilmemiş",
+    "Автор неизвестен","Неизвестный автор","Автор не указан","Без автора")}
+
+def effective_authors(names):
+    # The placeholder is equivalent to no author ONLY when it is the sole entry.
+    names=list(names)
+    return [] if len(names)==1 and norm(names[0]) in UNKNOWN_AUTHORS else names
+
+def comparable_author(names):
+    return norm(join_authors(effective_authors(names)))
+
+def remote_author_names(r):
+    meta=r.get("metadata",{})
+    if "authors" in meta:return meta["authors"]
+    if isinstance(r.get("authors"),list) and all(isinstance(x,str) for x in r["authors"]):return r["authors"]
+    return split_authors(r.get("author",""))
+
+def possible_duplicate(local_title,site_title,local_author="",site_authors=()):
+    a,b=loose_title(local_title),loose_title(site_title)
+    if not a or not b:return False
+    if a==b:return True
+    if min(len(a),len(b))<10 or abs(len(a)-len(b))>1:return False
+    # Different numbered volumes must not be considered variants.
+    if re.findall(r"\d+",a)!=re.findall(r"\d+",b):return False
+    author=loose_title(comparable_author(split_authors(local_author)))
+    if not author or author!=loose_title(comparable_author(site_authors)):return False
+    # At most one insertion, deletion or substitution.
+    if len(a)==len(b):return sum(x!=y for x,y in zip(a,b))<=1
+    if len(a)>len(b):a,b=b,a
+    i=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),len(a))
+    return a[i:]==b[i+1:]
+
 def lang_code(s):
     n = norm(s)
     for code, aliases in LANGS.items():
@@ -371,9 +411,53 @@ def remote_details(b):
             try:aliased=urllib.parse.unquote(urllib.parse.urlsplit(alias).path).lower().endswith(".docx")
             except ValueError:pass
         out["formats"]=[k for k in ("pdf","docx","epub") if present(k) or k=="docx" and aliased]
+        if present("doc") and not aliased:
+            if isinstance(formats,list) or (isinstance(alias,str) and alias.split("?",1)[0].split("#",1)[0].lower().endswith(".doc")):
+                out["formats"].append("doc")
+        if isinstance(formats,dict):
+            url=formats.get("docx") if present("docx") else alias
+            if isinstance(url,str) and url.strip():out["wordUrl"]=url
     cover=b.get("coverImage")
     if isinstance(cover,str):out["cover"]=bool(cover.strip() and "placeholder" not in cover.lower())
     return out
+
+def check_site_word(db,b):
+    idx=online_index(db)
+    state=db.execute("SELECT * FROM book_state WHERE id=?",(b["id"],)).fetchone()
+    online=online_status(b,dict(state) if state else {},idx,get_setting(db,"last_sync"))
+    remote=online.get("remote",{})
+    url=remote.get("metadata",{}).get("wordUrl")
+    if not url:raise ManagerError("Сначала синхронизируйте каталог и сопоставьте книгу с сайтом.")
+    origin=site_origin(get_setting(db,"admin_url"))
+    absolute=urllib.parse.urljoin(origin+"/",url)
+    try:
+        parts=urllib.parse.urlsplit(absolute)
+        port=parts.port
+    except ValueError:raise ManagerError("Неизвестный адрес файла Word на сайте.")
+    # Only public book storage paths, no session credentials or redirects.
+    if parts.scheme!="https" or parts.username or parts.password or port not in (None,443):
+        raise ManagerError("Неизвестный адрес файла Word на сайте.")
+    if not ((parts.netloc==urllib.parse.urlsplit(origin).netloc and parts.path.startswith("/api/storage/r2/books/"))
+        or (parts.hostname and parts.hostname.endswith(".supabase.co") and parts.path.startswith("/storage/v1/object/public/book-assets/books/"))):
+        raise ManagerError("Неизвестный адрес файла Word на сайте.")
+    ext=Path(urllib.parse.unquote(parts.path)).suffix.lower()
+    if ext not in (".doc",".docx"):raise ManagerError("Неизвестный адрес файла Word на сайте.")
+    try:
+        with tempfile.TemporaryDirectory(prefix="bwm-site-word-") as tmp:
+            file=Path(tmp)/("book"+ext)
+            req=urllib.request.Request(absolute,headers={"Cache-Control":"no-cache","Accept":"application/octet-stream"})
+            with urllib.request.build_opener(NoRedirect()).open(req,timeout=45) as response,file.open("wb") as out:
+                total=0;deadline=time.monotonic()+180
+                while True:
+                    block=response.read(1024*1024)
+                    if not block:break
+                    total+=len(block)
+                    if total>100*1024*1024 or time.monotonic()>deadline:raise ManagerError("Файл Word на сайте слишком большой или загрузка прервана.")
+                    out.write(block)
+            info=inspect_file(file,total)
+            return {"actual":info.get("actualFormat") or "unknown","extension":ext,"issue":info.get("issue",""),"id":remote["id"]}
+    except (OSError,ValueError,urllib.error.URLError):raise ManagerError("Не удалось проверить файл Word на сайте.")
+
 
 def publication_verified(info):
     return info.get("cover") is True and set(info.get("formats",[]))=={"pdf","docx","epub"}
@@ -389,7 +473,13 @@ def online_index(db):
     by_id={r["id"]:r for r in rows}; by_title={}
     for r in rows:
         by_title.setdefault((lang_code(r["language"]),norm(r["title"])),[]).append(r)
-    return by_id,by_title
+    by_loose={};by_author={}
+    for r in rows:
+        language=lang_code(r["language"])
+        by_loose.setdefault((language,loose_title(r["title"])),[]).append(r)
+        author=loose_title(comparable_author(remote_author_names(r)))
+        if author:by_author.setdefault((language,author),[]).append(r)
+    return by_id,by_title,by_loose,by_author
 
 def online_differences(b,remote):
     metadata=remote.get("metadata",{})
@@ -397,13 +487,15 @@ def online_differences(b,remote):
     def different(field,local,site):
         if author_name(local)!=author_name(site):changes.append({"field":field,"local":local,"site":site})
     different("title",b["title"],remote["title"])
-    if "authors" in metadata:different("author",join_authors(split_authors(b["author"])),join_authors(metadata["authors"]))
-    elif remote["author"]:different("author",b["author"],remote["author"])
+    if "authors" in metadata or remote["author"]:
+        local_names=effective_authors(split_authors(b["author"]))
+        remote_names=effective_authors(remote_author_names(remote))
+        different("author",join_authors(local_names),join_authors(remote_names))
     if metadata.get("category"):different("category",b["category"],metadata["category"])
     if lang_code(remote["language"])!=b["languageCode"]:different("language",b["languageCode"],remote["language"])
     if "formats" in metadata:
         for k in ("pdf","docx","epub"):
-            if bool((b.get("files",{}).get(k) or {}).get("size")) and k not in metadata["formats"]:changes.append({"field":k,"local":"present","site":"missing"})
+            if bool((b.get("files",{}).get(k) or {}).get("size")) and k not in metadata["formats"] and not (k=="docx" and "doc" in metadata["formats"]):changes.append({"field":k,"local":"present","site":"missing"})
     if "cover" in metadata and bool((b.get("files",{}).get("png") or {}).get("size")) and not metadata["cover"]:
         changes.append({"field":"png","local":"present","site":"missing"})
     return changes
@@ -413,16 +505,22 @@ def linked_online(b,r,matched=False):
 
 def online_status(b,state,idx,synced,aliases=None):
     if not synced:return {"status":"unknown","candidates":[]}
-    by_id,by_title=idx
+    by_id,by_title,by_loose,by_author=idx
     manual=(state or {}).get("online_id")
     if manual:
         return linked_online(b,by_id[manual]) if manual in by_id else {"status":"review","candidates":[]}
     candidates=by_title.get((b["languageCode"],norm(b["title"])),[])
-    names={norm(join_authors(split_authors(b["author"])))} | set(aliases or ())
-    exact=[r for r in candidates if norm(r["author"]) in names]
-    if len(exact)==1 and (b["author"] or exact[0].get("metadata",{}).get("authors")==[]):
+    local=effective_authors(split_authors(b["author"]))
+    names={comparable_author(local)} | set(aliases or ())
+    exact=[r for r in candidates if comparable_author(remote_author_names(r)) in names and
+           (local or "authors" in r.get("metadata",{}) or bool(r.get("author")))]
+    similar=by_loose.get((b["languageCode"],loose_title(b["title"])),[])
+    if len(candidates)==1 and len(exact)==1 and len(similar)==1:
         return linked_online(b,exact[0],matched=True)
-    if candidates:return {"status":"review","candidates":candidates[:20]}
+    if candidates or similar:return {"status":"review","candidates":list({r["id"]:r for r in candidates+similar}.values())[:20]}
+    author=loose_title(comparable_author(local))
+    close=[r for r in by_author.get((b["languageCode"],author),[]) if possible_duplicate(b["title"],r["title"],b["author"],remote_author_names(r))]
+    if close:return {"status":"review","candidates":close[:20]}
     return {"status":"not-found","candidates":[]}
 
 def online_reconcile(db,root,folder,b,a,apply=False):
@@ -434,8 +532,8 @@ def online_reconcile(db,root,folder,b,a,apply=False):
         raise ManagerError("Сначала сопоставьте книгу с сайтом на том же языке.")
     meta=remote.get("metadata",{})
     # Only adopt explicit ordered authors, not the API's potentially abbreviated display value.
-    title=remote["title"];author=join_authors(meta["authors"]) if "authors" in meta else b["author"]
-    if "authors" not in meta and remote["author"] and author_name(remote["author"])!=author_name(b["author"]):
+    title=remote["title"];author=join_authors(effective_authors(meta["authors"])) if "authors" in meta else b["author"]
+    if "authors" not in meta and remote["author"] and comparable_author(split_authors(remote["author"]))!=comparable_author(split_authors(b["author"])):
         raise ManagerError("Сайт не вернул полный список авторов. Измените сведения вручную.")
     parent=folder.parent
     if meta.get("category") and author_name(meta["category"])!=author_name(b["category"]):
@@ -1072,53 +1170,57 @@ def undo_rename(db):
     with db:db.execute("UPDATE operations SET undone=1 WHERE id=?",(row["id"],))
     return {"path":str(dst.relative_to(root))}
 
-def convert_word(folder):
-    src=selected_file(folder,"docx")
-    if len(file_matches(folder)["docx"])!=1:raise ManagerError("Несколько файлов этого типа. Сначала устраните неоднозначность.")
-    actual=inspect_file(src,src.stat().st_size).get("actualFormat")
+def word_audit_item(folder):
+    docs=actual_matches(folder,"docx")
+    if not docs:return {"state":"missing"}
+    if len(docs)!=1 or not is_regular(docs[0]):return {"state":"review","reason":"Несколько файлов этого типа. Сначала устраните неоднозначность."}
+    src=docs[0]
+    if locked(folder):return {"state":"review","reason":"Закройте документ Word перед преобразованием."}
+    result=inspect_file(src,src.stat().st_size);actual=result.get("actualFormat")
+    if result.get("severity")=="error" and result.get("issue"):actual=""
+    state="ok" if actual=="docx" and src.suffix.lower()==".docx" else "rename" if actual=="docx" else "convert" if actual=="doc" else "review"
+    return {"state":state,"actual":actual,"name":src.name,"reason":result.get("issue",""),"stamp":file_stamp(src)}
+
+def word_audit(root,paths):
+    if not isinstance(paths,list) or len(paths)>20000 or any(not isinstance(p,str) for p in paths):raise ManagerError("Некорректный выбор.")
+    result=[]
+    for rel in dict.fromkeys(paths):
+        try:item=word_audit_item(locate(root,rel))
+        except (OSError,ManagerError,ValueError) as e:item={"state":"review","reason":str(e)}
+        result.append(dict(item,path=rel))
+    return {"items":result}
+
+def convert_word(folder,expected=None):
+    item=word_audit_item(folder)
+    if expected is not None and item.get("stamp")!=expected:raise ManagerError("Файлы изменились после проверки. Повторите проверку.")
+    if item["state"]=="ok":return False
+    src=folder/item["name"] if item.get("name") else None
+    if not src or (item["state"] not in ("convert","rename") and not (expected is None and item.get("actual") in ("rtf","html","odt"))):
+        raise ManagerError(item.get("reason") or "Не распознан формат Word")
+    actual=item["actual"]
     if actual=="docx":
-        if src.suffix.lower()==".docx":return False
-        move_safe(src,src.with_suffix(".docx"));return True
-    if actual not in ("doc","rtf","html","odt"):raise ManagerError("Не распознан формат Word")
+        safe_auto_rename(src,src.with_suffix(".docx"));return True
     dest=folder/(folder.name+".docx")
-    if path_collision(src,dest):raise ManagerError("Файл уже существует.")
+    if target_conflict(src,dest):raise ManagerError("Файл уже существует.")
     before=file_stamp(src)
-    with tempfile.TemporaryDirectory(prefix="bwm-word-") as tmp:
-        tmp=Path(tmp); staged=tmp/("original."+actual); shutil.copy2(src,staged)
-        out=tmp/"output";out.mkdir(); converted=out/"original.docx"
-        libre=Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
-        try:
-            if libre.is_file():
-                subprocess.run([str(libre),"-env:UserInstallation="+(tmp/"profile").as_uri(),"--headless","--convert-to","docx:Office Open XML Text","--outdir",str(out),str(staged)],timeout=180,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-            elif Path("/Applications/Microsoft Word.app").is_dir():
-                script="""on run argv
-set src to POSIX file (item 1 of argv) as text
-set dst to POSIX file (item 2 of argv) as text
-tell application "Microsoft Word"
-set d to open file name src
-try
-save as d file name dst file format format document default
-close d saving no
-on error errMsg number errNum
-try
-close d saving no
-end try
-error errMsg number errNum
-end try
-end tell
-end run"""
-                subprocess.run(["/usr/bin/osascript","-e",script,str(staged),str(converted)],timeout=180,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-            else:raise ManagerError("Установите Microsoft Word или LibreOffice.")
+    # Stage on the same volume and in Word's own cache for macOS sandbox access.
+    with tempfile.TemporaryDirectory(prefix=".bwm-word-",dir=str(folder)) as tmp:
+        work=Path(tmp); staged=work/("bwm-"+os.urandom(8).hex()+"."+actual); shutil.copy2(src,staged)
+        out=work/"output";out.mkdir();converted=out/(staged.stem+".docx")
+        try:run_word_docx(staged,converted,work)
         except (subprocess.SubprocessError,OSError):raise ManagerError("Конвертация не удалась. Исходный файл сохранён.")
-        if not converted.is_file() or inspect_file(converted,converted.stat().st_size).get("actualFormat")!="docx" or file_stamp(src)!=before:
+        if not is_regular(converted) or inspect_file(converted,converted.stat().st_size).get("actualFormat")!="docx":
             raise ManagerError("Конвертация не удалась. Исходный файл сохранён.")
-        backup=folder/(".bookworkflow-converted-"+os.urandom(8).hex()+"-"+src.name)
-        src.rename(backup)
-        try:transfer_file(converted,dest)
+        if locked(folder) or not is_regular(src) or file_stamp(src)!=before or actual_matches(folder,"docx")!=[src] or target_conflict(src,dest):
+            raise ManagerError("Файл уже существует или изменился.")
+        backup=folder/(".bookworkflow-converted-"+os.urandom(8).hex()+"-"+src.stem+"."+actual)
+        rename_exclusive(src,backup)
+        try:rename_exclusive(converted,dest)
         except Exception:
-            if not src.exists():backup.rename(src)
+            if not src.exists():rename_exclusive(backup,src)
             raise
     return True
+
 
 def filename_key(name):
     return unicodedata.normalize("NFC",name).casefold()
@@ -1342,13 +1444,19 @@ def word_cache_directory(home=None):
     return cache
 
 def run_word_pdf(staged,output,work):
+    return run_word_export(staged,output,work,"pdf")
+
+def run_word_docx(staged,output,work):
+    return run_word_export(staged,output,work,"docx")
+
+def run_word_export(staged,output,work,kind):
     word=find_word_application()
     if word:
         # Word can open and save inside its own app sandbox. It must never be
         # asked to access the library or a different external file for every book.
         cache=word_cache_directory()
         try:
-            temp=tempfile.TemporaryDirectory(prefix="BookWorkflowManager-PDF-",dir=str(cache))
+            temp=tempfile.TemporaryDirectory(prefix="BookWorkflowManager-"+kind.upper()+"-",dir=str(cache))
         except OSError:
             raise ManagerError("Временная папка Word недоступна. Исходник сохранён.")
         with temp as directory:
@@ -1376,6 +1484,7 @@ error errMsg number errNum
 end try
 end tell
 end run"""
+            if kind=="docx":script=script.replace("format PDF","format document default")
             subprocess.run(["/usr/bin/osascript","-e",script,str(word_staged),str(word_output),word_staged.name,word_staged.stem],timeout=300,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             if not is_regular(word_output) or not word_output.stat().st_size:
                 raise ManagerError("Не удалось проверить созданный PDF.")
@@ -1385,7 +1494,7 @@ end run"""
         return "Word"
     libre=next((p for p in [Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),Path.home()/"Applications/LibreOffice.app/Contents/MacOS/soffice"] if p.is_file()),None)
     if libre:
-        subprocess.run([str(libre),"-env:UserInstallation="+(work/"profile").as_uri(),"--headless","--convert-to","pdf:writer_pdf_Export","--outdir",str(output.parent),str(staged)],timeout=300,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        subprocess.run([str(libre),"-env:UserInstallation="+(work/"profile").as_uri(),"--headless","--convert-to",("pdf:writer_pdf_Export" if kind=="pdf" else "docx:Office Open XML Text"),"--outdir",str(output.parent),str(staged)],timeout=300,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         return "LibreOffice"
     raise ManagerError("Установите Microsoft Word или LibreOffice.")
 
@@ -1754,7 +1863,7 @@ class SiteAPI:
         if not self.cookies:raise ManagerError("Войдите в админ-панель сайта.")
     def json(self,path,payload=None):
         if not path.startswith("/api/") or path.startswith("//"):raise ManagerError("Некорректный адрес API.")
-        headers={"Accept":"application/json","Origin":self.origin,"Referer":self.origin+"/admin/books"}
+        headers={"Accept":"application/json","Origin":self.origin,"Referer":self.origin+"/admin/books","Cache-Control":"no-cache, no-store","Pragma":"no-cache"}
         cookie=cookie_header(self.cookies,self.origin,path.split("?")[0])
         if cookie:headers["Cookie"]=cookie
         data=None
@@ -1895,7 +2004,7 @@ def publication_prepare(db,a,entity_cache=None):
     # exhaustive duplicate check is performed immediately before the create POST.
     if entity_cache is None:entity_cache={}
     if code not in entity_cache:entity_cache[code]={"authors":api.entities("authors",code),"categories":api.entities("categories",code)}
-    return {"languageCode":code,**entity_cache[code],"aliases":[x["alias"] for x in author_aliases(db,root) if x["language"]==b["language"] and x["canonical"]==author_name(b["author"])],"author":b["author"],"category":b["category"],"title":b["title"],"pdfPath":str(paths["pdf"]),"resume":bool(pending)}
+    return {"languageCode":code,**entity_cache[code],"aliases":[x["alias"] for x in author_aliases(db,root) if x["language"]==b["language"] and x["canonical"]==author_name(b["author"])],"author":b["author"],"unknownAuthorIds":[r["id"] for r in entity_cache[code]["authors"] if norm(r["name"]) in UNKNOWN_AUTHORS],"category":b["category"],"title":b["title"],"pdfPath":str(paths["pdf"]),"resume":bool(pending)}
 
 def publication_paths(a,key):
     values=a.get(key)
@@ -1947,7 +2056,7 @@ def publication_batch(db,a,progress=None):
             if not isinstance(path,str) or path in paths:raise ManagerError("Проверьте повторяющиеся книги в очереди.")
             paths.add(path)
             _,_,book=get_book(db,path)
-            key=(book["languageCode"],norm(book["title"]))
+            key=(book["languageCode"],loose_title(book["title"]))
             if key in titles:raise ManagerError("В очереди уже есть книга с таким названием.")
             titles.add(key)
             approved.append((index,{k:job.get(k) for k in ("path","authorIds","categoryId","pages")}))
@@ -1993,6 +2102,8 @@ def publication_run(db,a,progress=None,scope=None):
     authors={r["id"]:r for r in sources[0]}
     categories={r["id"]:r for r in sources[1]}
     if any(x not in authors for x in ids) or a.get("categoryId") not in categories:raise ManagerError("Выберите автора и категорию на сайте.")
+    if not split_authors(b["author"]) and (len(ids)!=1 or norm(authors[ids[0]]["name"]) not in UNKNOWN_AUTHORS):
+        raise ManagerError("Для книги без автора выберите неизвестного автора на сайте.")
     row=db.execute("SELECT * FROM publication WHERE site=? AND book_id=?",(api.origin,b["id"])).fetchone()
     if row and row["status"] in ("creating","completing","verifying","published"):raise ManagerError("Проверьте админ-панель; повторная публикация заблокирована.")
     linked=db.execute("SELECT online_id FROM book_state WHERE id=?",(b["id"],)).fetchone()
@@ -2000,14 +2111,13 @@ def publication_run(db,a,progress=None,scope=None):
     # Prevent catalog scans from racing with this queue's create POSTs.
     with (scope.remote_lock if scope else contextlib.nullcontext()):
         report("catalog",loaded=0,total=0)
-        cached=scope.catalogs.get(code) if scope else None
-        if cached and time.monotonic()-cached[0]<60:
-            rows=cached[1];report("catalog",loaded=len(rows),total=len(rows))
-        else:
-            rows=api.books(code,parallel=True,progress=lambda n,t:report("catalog",loaded=n,total=t)) if progress else api.books(code,parallel=True)
-            if scope:scope.catalogs[code]=(time.monotonic(),rows)
-        if any(norm(r["title"])==norm(b["title"]) and (not row or r["id"]!=row["remote_id"]) for r in rows):
-            raise ManagerError("На сайте уже есть книга с таким названием. Проверьте совпадение.")
+        rows=api.books(code,parallel=True,progress=lambda n,t:report("catalog",loaded=n,total=t)) if progress else api.books(code,parallel=True)
+        # Keep IDs created by this queue as well, even if the website's listing lags.
+        created=scope.catalogs.setdefault(code,[]) if scope else []
+        conflicts=[r for r in rows+created if (not row or r["id"]!=row["remote_id"]) and
+                   possible_duplicate(b["title"],r["title"],b["author"],remote_author_names(r))]
+        if conflicts:
+            raise ManagerError("На сайте уже есть похожая книга. Синхронизируйте каталог и сопоставьте существующую запись: "+conflicts[0]["title"])
         stamps={k:file_stamp(v) for k,v in paths.items()}
         payload={"title":b["title"],"language":code,"description":description,"pages":pages,"category_id":a["categoryId"],"authors":[{"name":authors[x]["name"],"author_id":x} for x in ids]}
         fingerprint=hashlib.sha256(json.dumps([payload,stamps],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -2023,9 +2133,8 @@ def publication_run(db,a,progress=None,scope=None):
                 rid=result.get("book",{}).get("id","") if isinstance(result,dict) else ""
                 if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}",str(rid)):raise ManagerError("Неизвестен результат создания книги. Проверьте админ-панель; повторная публикация заблокирована.")
             except Exception:
-                if scope:scope.catalogs.pop(code,None)
                 raise
-            if scope:rows.append({"id":rid,"title":b["title"],"language":code})
+            if scope:created.append({"id":rid,"title":b["title"],"language":code,"authors":[authors[x]["name"] for x in ids]})
             completed=[]
             with db:db.execute("UPDATE publication SET remote_id=?,status='partial' WHERE site=? AND book_id=?",(rid,api.origin,b["id"]))
     kinds=("png","pdf","docx","epub")
@@ -2221,7 +2330,8 @@ def dispatch(db,a):
     if action=="publish_authors":
         code=a.get("language")
         if code not in LANGS:raise ManagerError("Сайт поддерживает четыре языка: az, en, ru, tr.")
-        return {"authors":SiteAPI(db,a).entities("authors",code)}
+        authors=SiteAPI(db,a).entities("authors",code)
+        return {"authors":authors,"unknownAuthorIds":[r["id"] for r in authors if norm(r["name"]) in UNKNOWN_AUTHORS]}
     if action=="publish_batch":return publication_batch(db,a,sync_progress if a.get("emitProgress") else None)
     if action=="publish_run":return publication_run(db,a,sync_progress if a.get("emitProgress") else None)
     if action=="history":return {"rows":[dict(r) for r in db.execute("SELECT * FROM operations ORDER BY id DESC LIMIT 100")]}
@@ -2229,6 +2339,8 @@ def dispatch(db,a):
     if action=="sync": return sync_remote(db)
     if action=="create":
         result=create_book(root_of(db),a);journal(db,"create",result["path"]);return result
+    if action=="word_audit":
+        return word_audit(root_of(db),a.get("paths"))
     if action=="auto_fix_plan":
         cache=ValidationCache(db)
         result=auto_fix_plan(root_of(db),a.get("paths"),a.get("code","all"),cache)
@@ -2256,7 +2368,8 @@ def dispatch(db,a):
         root=root_of(db); (root/clean_name(a.get("language"),"язык")).mkdir(exist_ok=False); return {}
     if action=="online_search":
         q=norm(a.get("query","")); rows=[dict(r) for r in db.execute("SELECT id,title,author,language FROM online_books")]
-        return {"rows":[r for r in rows if not q or q in norm(r["title"]+" "+r["author"]+" "+r["language"])][:50]}
+        folded=loose_title(q)
+        return {"rows":[r for r in rows if not q or q in norm(r["title"]+" "+r["author"]+" "+r["language"]) or folded and folded in loose_title(r["title"]+" "+r["author"])] [:50]}
     if action=="export_backup":
         rows=[dict(r) for r in db.execute("SELECT id,priority,online_id FROM book_state")]
         return {"text":json.dumps({"version":1,"root":get_setting(db,"root"),"states":rows,"authorAliases":author_aliases(db,root_of(db)) if get_setting(db,"root") else []},ensure_ascii=False,indent=2)}
@@ -2323,8 +2436,9 @@ def dispatch(db,a):
         result=create_mockup(db,folder);journal(db,"create-mockup",a["path"]);return result
     if action=="create_pdf":
         result=create_pdf(folder);journal(db,"create-pdf",a["path"]);return result
+    if action=="check_site_word":return check_site_word(db,b)
     if action=="convert_word":
-        done=convert_word(folder)
+        done=convert_word(folder,a.get("stamp"))
         if done:journal(db,"convert",str(folder.relative_to(root)))
         return {"changed":done}
     if action=="trash_prepare":return {"trashPath":str(folder)}
@@ -2359,7 +2473,10 @@ def localized_result(result,language):
     if "book" in result: book(result["book"])
     for b in result.get("books",[]):book(b)
     for failure in result.get("failures",[])+result.get("items",[])+result.get("results",[]):
-        if isinstance(failure,dict) and failure.get("error"):failure["error"]=translate(failure["error"],language)
+        if isinstance(failure,dict):
+            for field in ("error","reason"):
+                if failure.get(field):failure[field]=translate(failure[field],language)
+    if result.get("actual") and result.get("issue"):result["issue"]=translate(result["issue"],language)
     return result
 
 def main():
