@@ -893,23 +893,41 @@ class TestManager(unittest.TestCase):
         with self.assertRaises(m.ManagerError):m.publication_prepare_batch(self.db,{"paths":paths})
 
     def test_batch_three_active_books_limit(self):
+        # macOS temporary directories can be reached through /var and
+        # /private/var. Exercise that same path-alias case on every platform.
+        alias=self.base/"Library alias"
+        alias.symlink_to(self.root,target_is_directory=True)
+        m.set_root(self.db,alias)
+        expected=self.root.resolve(strict=True)
         paths=[]
         for i in range(5):
             f=self.a.parent/("Batch %d - Author"%i);populate(f)
             paths.append(str(f.relative_to(self.root)))
         jobs=[{"path":path,"pages":1,"authorIds":["authors"],"categoryId":"categories"} for path in paths]
-        lock=threading.Lock();barrier=threading.Barrier(3,timeout=3);active=0;peak=0;began=0
+        lock=threading.Lock();barrier=threading.Barrier(3,timeout=15);active=0;peak=0;began=0;seen=[]
         def run(local,request,progress,scope):
             nonlocal active,peak,began
             with lock:
                 began+=1;first=began<=3;active+=1;peak=max(peak,active)
-            if first:barrier.wait()
-            self.assertEqual(local.execute("SELECT value FROM settings WHERE key='root'").fetchone()[0],str(self.root))
-            with lock:active-=1
-            return {"id":"fake"}
+            try:
+                if first:barrier.wait()
+                stored=local.execute("SELECT value FROM settings WHERE key='root'").fetchone()[0]
+                with lock:seen.append((request["path"],stored))
+                return {"id":"fake"}
+            finally:
+                with lock:active-=1
         with patch.object(m,"publication_run",side_effect=run):
             result=m.publication_batch(self.db,{"jobs":jobs})
-        self.assertEqual(result["published"],5);self.assertEqual(peak,3)
+        # Keep assertions outside workers: publication_batch intentionally
+        # catches worker exceptions to keep the other books in the queue.
+        self.assertEqual(result["published"],5,result["results"])
+        self.assertEqual(result["failed"],0,result["results"])
+        self.assertEqual(peak,3)
+        self.assertEqual(active,0)
+        self.assertCountEqual([path for path,_ in seen],paths)
+        for _,stored in seen:
+            self.assertEqual(Path(stored),expected)
+            self.assertTrue(Path(stored).samefile(alias))
 
     def test_publish_unknown_create_never_retries(self):
         m.embed_cover(self.a/(self.a.name+".epub"),self.a/(self.a.name+".jpg"))
