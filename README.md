@@ -164,3 +164,15 @@ Microsoft Word and LibreOffice, when installed separately, are external tools go
 Suggestions and bug reports are welcome in [GitHub Issues](https://github.com/thematsur/book-workflow-manager/issues). Please omit private book files and credentials from bug reports.
 
 If the project is useful, consider starring the repository.
+
+
+## Legal and project policies
+
+The code remains under the existing MIT license. No catalog or book content is included.
+
+- [Privacy and local data](PRIVACY.md)
+- [Third-party licenses and notices](THIRD_PARTY_NOTICES.md)
+- [Responsible use and limitations](DISCLAIMER.md)
+- [Security reporting](SECURITY.md)
+- [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md)
