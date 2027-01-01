@@ -1,7 +1,11 @@
-import Cocoa
-import WebKit
+import Foundation
+import Darwin
 import PDFKit
 import ImageIO
+import CoreGraphics
+#if !BWM_HELPER
+import Cocoa
+import WebKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     var window: NSWindow!
@@ -302,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         process.arguments = ["-B", script.path, dataURL.path]
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONIOENCODING"] = "UTF-8"
-        environment["BWM_PDF_VALIDATOR"] = Bundle.main.executablePath
+        environment["BWM_PDF_VALIDATOR"] = Bundle.main.resourceURL?.appendingPathComponent("BWMNativeHelper").path
         process.environment = environment
         let input = Pipe(), output = Pipe()
         process.standardInput = input
@@ -505,6 +509,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 }
+let delegate = AppDelegate()
+let app = NSApplication.shared
+app.delegate = delegate
+app.run()
+#else
 // Headless native rendering: ImageIO reads the real cover image, CoreGraphics
 // stretches it to the template rectangle and composites the extracted layers.
 private struct MockupLayer: Decodable {
@@ -661,7 +670,5 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-pdf-
     exit(1)
 }
 
-let delegate = AppDelegate()
-let app = NSApplication.shared
-app.delegate = delegate
-app.run()
+exit(2)
+#endif

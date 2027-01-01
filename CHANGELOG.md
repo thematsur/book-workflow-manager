@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.3 — background PDF checks and additional Word files (2027-01-01)
+
+- Compile and sign a separate CLI helper for native PDF and mockup tasks so checks do not relaunch the graphical app. Start PDF checks after catalog display, reduce worker priority, and add persistent pause/resume.
+- Allow distinctly named additional DOC/DOCX documents when one uniquely matching main file exists. Back up and restore both in MEGA, display auxiliary files separately, preserve their names, and publish only the main document. Ambiguous main files remain blocked.
+- Show temporary Office filenames in MEGA editing-lock errors without automatically deleting them.
+
+
 ## 1.6.2 — MEGA recovery, PDF checks and EPUB branding (2027-01-01)
 
 - MEGA: escape unsupported cloud path components without renaming local books; restore original file names from the catalog.

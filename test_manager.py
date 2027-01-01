@@ -264,6 +264,59 @@ class TestManager(unittest.TestCase):
         self.assertEqual(retry["confirmed"],1);self.assertFalse(retry["errors"]);self.assertEqual(retry["pending"],0)
         self.assertEqual(m.mega_run(self.db,cli=cli,retry=True)["runTotal"],0)
         self.assertEqual(len(cli.puts),1)
+    def test_mega_additional_word_retry_update_restore(self):
+        cli=self.mega_test_ready()
+        primary=self.a/(self.a.name+".docx")
+        original=primary.read_bytes()
+        aux=self.a/(self.a.name+" (ocr_sehvleri).docx");make_docx(aux)
+        auxiliary=aux.read_bytes()
+        lock=self.a/"~$open.docx";lock.write_text("lock")
+        first=m.mega_run(self.db,cli=cli)
+        self.assertEqual(first["confirmed"],0)
+        self.assertIn(lock.name,first["errors"][0]["error"])
+        lock.unlink()
+        b=self.find()
+        self.assertTrue(b["ready"])
+        self.assertFalse(any(d["kind"]=="docx" for d in b["diagnostics"]))
+        self.assertEqual(b["files"]["docx"]["name"],primary.name)
+        self.assertEqual([x["name"] for x in b["additionalWordFiles"]],[aux.name])
+        self.assertEqual(m.dispatch(self.db,{"action":"open_aux_word","path":b["path"],"name":aux.name})["openPath"],str(aux))
+        self.assertEqual(m.publish_files(self.db,self.root,self.a,b)[1]["docx"],primary)
+        self.assertEqual(m.word_audit_item(self.a)["name"],primary.name)
+        self.assertIn(aux,m.archive_selection(self.root,[b["path"]],["docx"]))
+        retry=m.mega_run(self.db,cli=cli,retry=True)
+        self.assertEqual(retry["confirmed"],1,retry)
+        self.assertFalse(retry["errors"])
+        self.assertEqual(len(cli.puts[0]),7)
+        self.assertIn(aux.name,cli.puts[0])
+        self.assertEqual(primary.read_bytes(),original)
+        self.assertEqual(aux.read_bytes(),auxiliary)
+        self.assertEqual(m.mega_run(self.db,cli=cli)["confirmed"],1)
+        self.assertEqual(len(cli.puts),1)
+        aux.write_bytes(auxiliary+b"changed")
+        self.assertEqual(m.mega_run(self.db,cli=cli)["confirmed"],1)
+        self.assertEqual(cli.puts[-1],[aux.name])
+        changed=aux.read_bytes()
+        import shutil
+        shutil.rmtree(self.a)
+        m.mega_restore(self.db,m.mega_status(self.db)["restore"][0]["key"],cli)
+        self.assertEqual(primary.read_bytes(),original)
+        self.assertEqual(aux.read_bytes(),changed)
+
+    def test_additional_word_preserved_by_renaming_and_autofix(self):
+        primary=self.a/(self.a.name+".docx")
+        aux=self.a/"OCR notes.docx";make_docx(aux)
+        content=aux.read_bytes()
+        self.assertEqual(m.correction_plan(self.root,[str(self.a.relative_to(self.root))],"name")[0],[])
+        self.assertFalse(any(p["src"]==aux.name for p in (m.auto_fix_book_plan(self.a) or {}).get("moves",[])))
+        dest=m.rename_book(self.a,"Updated","Author")
+        self.assertEqual((dest/aux.name).read_bytes(),content)
+        self.assertEqual(m.selected_file(dest,"docx").name,dest.name+".docx")
+        self.assertEqual([p.name for p in m.additional_word_paths(dest)],[aux.name])
+        (dest/(dest.name+".doc")).write_bytes(b"ambiguous")
+        self.assertEqual(m.additional_word_paths(dest),[])
+        self.assertEqual(m.word_audit_item(dest)["state"],"review")
+
     def test_mega_service_timeout_stops_batch_preserves_pending(self):
         cli=self.mega_test_ready();put=cli.put
         def hang(*args):
@@ -531,6 +584,20 @@ class TestManager(unittest.TestCase):
         with patch.object(m,"extract_pdf_text_counts",side_effect=changing):
             self.assertEqual(m.dispatch(self.db,{"action":"pdf_text_check","path":rel})["checked"],0)
         self.assertEqual(self.find()["files"]["pdf"]["pdfTextCheck"]["status"],"pending")
+
+    def test_pdf_text_pause_persists_and_resumes(self):
+        rel=str(self.a.relative_to(self.root))
+        m.dispatch(self.db,{"action":"pdf_text_pause","paused":True})
+        self.assertTrue(m.scan(self.db)["pdfTextPaused"])
+        with patch.object(m,"extract_pdf_text_counts",return_value={"status":"readable","pages":1,"textPages":1}) as check:
+            self.assertEqual(m.dispatch(self.db,{"action":"pdf_text_check"})["checked"],0)
+            check.assert_not_called()
+            m.dispatch(self.db,{"action":"pdf_text_pause","paused":False})
+            self.assertFalse(m.scan(self.db)["pdfTextPaused"])
+            self.assertGreater(m.dispatch(self.db,{"action":"pdf_text_check"})["checked"],0)
+            count=check.call_count
+            m.dispatch(self.db,{"action":"pdf_text_check"})
+            self.assertEqual(check.call_count,count)
 
     @unittest.skipUnless(os.environ.get("BWM_TEST_NATIVE_MOCKUP")=="1","Native macOS PDFKit test")
     def test_native_pdf_text_counts(self):
@@ -1595,7 +1662,13 @@ class TestManager(unittest.TestCase):
         with self.assertRaises(m.ManagerError):m.rename_plan(self.a,b["title"],"Other")
         self.assertTrue(lock.exists())
         lock.unlink();other=self.a/"Other.docx";other.write_bytes(b"test")
-        self.assertEqual(len(self.find()["alternatives"]["docx"]),2)
+        b=self.find()
+        self.assertEqual(len(b["alternatives"]["docx"]),1)
+        self.assertEqual([f["name"] for f in b["additionalWordFiles"]],[other.name])
+        # Same-stem DOC and DOCX remain genuinely ambiguous.
+        duplicate=self.a/(self.a.name+".doc");make_cfb(duplicate)
+        self.assertEqual(len(self.find()["alternatives"]["docx"]),3)
+        self.assertEqual(self.find()["additionalWordFiles"],[])
 
     def test_author_merge_all_files_and_alias(self):
         folder=self.a.parent/"Another - Nümunə Müəlliff"

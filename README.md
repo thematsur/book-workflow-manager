@@ -4,11 +4,11 @@
   <p><strong>Your books. Your folders. One organized workflow.</strong></p>
   <p>A free, open-source, local-first macOS book library manager for organizing PDF, DOCX and EPUB collections, preparing book files and tracking publication.</p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.6.2-28634e" alt="Version 1.6.2">
+    <img src="https://img.shields.io/badge/version-1.6.3-28634e" alt="Version 1.6.3">
     <img src="https://img.shields.io/badge/macOS-Intel%20%26%20Apple%20silicon-222222" alt="macOS Intel and Apple silicon">
     <img src="https://img.shields.io/badge/license-MIT-28634e" alt="MIT license">
   </p>
-  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip">Download version 1.6.2</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
+  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip">Download version 1.6.3</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
 </div>
 
 ## What it does
@@ -85,7 +85,7 @@ cd book-workflow-manager
 bash Install.command
 ```
 
-The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The current release is **1.6.2**. Download the source archive or update from the application menu.
+The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The current release is **1.6.3**. Download the source archive or update from the application menu.
 
 ### First use
 
@@ -124,6 +124,12 @@ For publication, your site needs compatible API routes and response formats for 
 - Catalog settings and metadata are stored separately from your books in the app support directory.
 - Online access is optional. The website login session is held only until the app exits. Publication sends selected metadata and files to the configured website.
 - Review author matches and possible duplicate publications before accepting them. File validation is structural, not a guarantee of complete file integrity.
+
+## Additional Word files and background checks (1.6.3)
+
+- When exactly one DOC/DOCX has the exact book-folder stem, distinctly named Word files are treated as additional working documents. They appear in the book card, are included in MEGA backups, and are not renamed, automatically corrected or sent to the website. Same-stem DOC/DOCX conflicts and folders without an unambiguous main document still require review.
+- PDF validation, text extraction and native mockup rendering use a separately compiled command-line helper, not the GUI executable. PDF text checks begin after the catalog is displayed, run at reduced priority, and can be paused or resumed in the catalog status line. Existing revision-cache results are preserved.
+- MEGA lock errors now list the temporary Office filenames; they are never deleted automatically.
 
 ## PDF text-layer checks and optional EPUB branding (since 1.6.2)
 

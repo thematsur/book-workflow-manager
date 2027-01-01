@@ -14,7 +14,7 @@ trap 'code=$?; if [[ $code != 0 ]]; then echo "Установка не заве�
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "Этот установщик предназначен для macOS."; exit 1
 fi
-echo "Book Workflow Manager 1.6.2 — установка"
+echo "Book Workflow Manager 1.6.3 — установка"
 if ! /usr/bin/xcode-select -p >/dev/null 2>&1 || ! /usr/bin/xcrun --find swiftc >/dev/null 2>&1; then
   echo "Для одноразовой сборки нужны бесплатные Apple Command Line Tools."
   echo "Установите их в системном окне, затем повторно запустите Install.command."
@@ -84,11 +84,16 @@ echo "Проверка модуля каталога..."
 echo "Сборка приложения для $ARCH..."
 /usr/bin/xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macosx$MIN" -framework Cocoa -framework WebKit -framework PDFKit -framework ImageIO -framework CoreGraphics \
   "$SRC/main.swift" -o "$APP/Contents/MacOS/BookWorkflowManager"
+# A separate command-line executable cannot start another GUI app/Dock icon.
+# Compile the same pinned source in helper-only mode (no NSApplication).
+/usr/bin/xcrun swiftc -swift-version 5 -O -D BWM_HELPER -target "$ARCH-apple-macosx$MIN" -framework PDFKit -framework ImageIO -framework CoreGraphics \
+  "$SRC/main.swift" -o "$APP/Contents/Resources/BWMNativeHelper"
+/usr/bin/codesign --force --sign - "$APP/Contents/Resources/BWMNativeHelper"
 /usr/bin/plutil -lint "$APP/Contents/Info.plist"
 /usr/bin/codesign --force --sign - "$APP"
 /usr/bin/codesign --verify --strict "$APP"
 echo "Проверка создания мокапа и текстового слоя PDF..."
-BWM_PDF_VALIDATOR="$APP/Contents/MacOS/BookWorkflowManager" BWM_TEST_NATIVE_MOCKUP=1 "$PYTHON" -B "$TEST/test_manager.py" TestManager.test_native_mockup_render TestManager.test_native_pdf_text_counts
+BWM_PDF_VALIDATOR="$APP/Contents/Resources/BWMNativeHelper" BWM_TEST_NATIVE_MOCKUP=1 "$PYTHON" -B "$TEST/test_manager.py" TestManager.test_native_mockup_render TestManager.test_native_pdf_text_counts
 mkdir -p "$HOME/Applications"
 if [[ -e "$DEST" ]]; then mv "$DEST" "$BUILD/previous.app"; fi
 if ! mv "$APP" "$DEST"; then

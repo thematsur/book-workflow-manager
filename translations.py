@@ -836,6 +836,13 @@ PDF: не удалось проверить текстовый слой|PDF: tex
 Перезапустить|Restart|Yenidən başlat|Yeniden başlat
 Это может прервать другие активные загрузки MEGA CMD. Сохранённые облачные файлы не удаляются.|This may interrupt other active MEGA CMD transfers. Saved cloud files are not deleted.|Bu, digər aktiv MEGA CMD yükləmələrini dayandıra bilər. Buludda saxlanmış fayllar silinmir.|Bu işlem diğer etkin MEGA CMD aktarımlarını kesebilir. Bulutta saklanan dosyalar silinmez.
 MEGA CMD не отвечает. Копирование будет продолжено после восстановления подключения.|MEGA CMD is not responding. Backup will continue after reconnection.|MEGA CMD cavab vermir. Bağlantı bərpa olunduqdan sonra köçürmə davam edəcək.|MEGA CMD yanıt vermiyor. Bağlantı yeniden kurulduktan sonra yedekleme devam edecek.
+Дополнительные файлы Word|Additional Word files|Əlavə Word faylları|Ek Word dosyaları
+Сохраняются в MEGA, но не публикуются на сайт.|Backed up to MEGA, not published to the website.|MEGA-da saxlanılır, saytda dərc edilmir.|MEGA üzerinde yedeklenir, sitede yayımlanmaz.
+PDF · Продолжить|PDF · Resume|PDF · Davam et|PDF · Devam et
+PDF · Приостановить|PDF · Pause|PDF · Fasilə ver|PDF · Duraklat
+Проверка текста PDF|PDF text check|PDF mətn yoxlaması|PDF metin kontrolü
+Продолжить проверку текста PDF|Resume PDF text checks|PDF mətn yoxlamasını davam etdir|PDF metin kontrolüne devam et
+Приостановить проверку текста PDF после текущего файла|Pause PDF text checks after the current file|Cari fayldan sonra PDF mətn yoxlamasını dayandır|Geçerli dosyadan sonra PDF metin kontrolünü duraklat
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

@@ -3,7 +3,7 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 let src=fs.readFileSync(fs.existsSync(path.resolve(__dirname,"../Source/index.html"))?path.resolve(__dirname,"../Source/index.html"):path.resolve(__dirname,"index.html"),"utf8").match(/<script>([\s\S]+)<\/script>/)[1];
 const mark='$("choose-root").onclick=()=>data.root?chooseRoot():setupWizard();';
 assert(src.includes(mark));
-src=src.replace(mark,'globalThis.logic={megaPhase,literalInputEvent,getResults,stateFilter,status,stats,size,esc,pLabel,manualBadge,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed,canMakeMockup,canEditMockup,publicationMatch,publicationCategoryMatch,batchPublicationProgress,splitAuthors};return;'+mark);
+src=src.replace(mark,'globalThis.logic={megaPhase,literalInputEvent,getResults,stateFilter,status,stats,size,esc,pLabel,manualBadge,filePresentation,auxiliaryWordRows,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed,canMakeMockup,canEditMockup,publicationMatch,publicationCategoryMatch,batchPublicationProgress,splitAuthors};return;'+mark);
 const ctx={window:{},document:{getElementById:()=>({})}};vm.createContext(ctx);vm.runInContext(src,ctx);const c=ctx.logic;
 const types=["pdf","docx","epub","jpg","png","txt"];
 function b(title,author,language,category,p,online,priority){return {title,author,language,category,present:p,online:{status:online},priority,modified:0,files:Object.fromEntries(types.map((k,i)=>[k,i<p?{size:100}:null]))};}
@@ -158,3 +158,7 @@ assert.equal(c.megaPhase({enabled:true,runError:"offline",pending:1},false,"copy
 assert.equal(c.megaPhase({enabled:false},false,"copy"),"На паузе");
 assert.equal(c.megaPhase({enabled:true},true,"retry"),"Исправление ошибок…");
 console.log("PASS: MEGA completion, paused, interrupted and repair states.");
+
+assert.equal(c.auxiliaryWordRows({}),"");
+assert(c.auxiliaryWordRows({additionalWordFiles:[{name:"<OCR>.docx",size:100}]}).includes("&lt;OCR&gt;.docx"));
+console.log("PASS: additional Word files are displayed separately with escaped names.");

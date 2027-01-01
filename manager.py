@@ -34,7 +34,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.6.2"
+APP_VERSION = "1.6.3"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -145,7 +145,19 @@ def children(path):
 def subdirs(path):
     return [p for p in children(path) if p.is_dir()]
 
-def file_matches(folder):
+def word_roles(folder,paths):
+    """A uniquely exact book-name stem is primary; distinctly named Word files are auxiliary.
+    Never guess between DOC/DOCX variants of the same stem or case-only equivalents."""
+    canonical=[p for p in paths if filename_key(p.stem)==filename_key(folder.name)]
+    if len(canonical)==1 and same_name(canonical[0].stem,folder.name) and all(is_regular(p) for p in paths):
+        return canonical,[p for p in paths if p!=canonical[0]]
+    return paths,[]
+
+def additional_word_paths(folder):
+    paths=[p for p in children(folder) if p.is_file() and p.suffix.lower() in BASE_FORMATS["docx"]]
+    return word_roles(folder,paths)[1]
+
+def file_matches(folder,include_auxiliary=False):
     groups = {k:[] for k in FORMATS}
     for p in children(folder):
         if p.is_file():
@@ -153,6 +165,7 @@ def file_matches(folder):
                 if p.suffix.lower() in ext:
                     groups[typ].append(p)
                     break
+    if not include_auxiliary:groups["docx"]=word_roles(folder,groups["docx"])[0]
     return groups
 
 def same_name(a,b):
@@ -321,7 +334,12 @@ def book_record(root, folder, deep=False,cache=None):
     rel=folder.relative_to(root)
     lang,cat,folder_name=rel.parts
     title,author=split_name(folder_name)
-    groups=file_matches(folder); files,alternatives,diagnostics={},{},[]
+    groups=file_matches(folder,include_auxiliary=True); files,alternatives,diagnostics={},{},[]
+    groups["docx"],auxiliary=word_roles(folder,groups["docx"])
+    additional=[]
+    for p in auxiliary:
+        st=p.stat()
+        additional.append({"name":p.name,"size":st.st_size,"modified":st.st_mtime_ns})
     def warn(code,message,kind="",name="",expected=""):
         diagnostics.append({"code":code,"message":message,"kind":kind,"name":name,"expected":expected})
     if cat==UNCATEGORIZED: warn("category","Категория не выбрана")
@@ -349,7 +367,7 @@ def book_record(root, folder, deep=False,cache=None):
     st=folder.stat()
     return {"path":str(rel),"id":str(st.st_dev)+":"+str(st.st_ino),"birth":str(getattr(st,"st_birthtime","")),"folder":folder_name,
             "title":title,"author":author,"language":lang,"languageCode":lang_code(lang),
-            "category":cat,"files":files,"alternatives":alternatives,"warnings":[d["message"] for d in diagnostics],"diagnostics":diagnostics,
+            "category":cat,"files":files,"additionalWordFiles":additional,"alternatives":alternatives,"warnings":[d["message"] for d in diagnostics],"diagnostics":diagnostics,
             "present":present,"total":len(REQUIRED),"completedSteps":completed,"totalSteps":steps,"ready":completed==steps,
             "progress":int(100*completed/steps+0.5),"created":getattr(st,"st_birthtime",0),"modified":st.st_mtime,"epubCheck":checked}
 
@@ -706,7 +724,7 @@ def manual_publication(db,root,b,published):
 
 def scan(db):
     load_formats(db)
-    meta={"setupNeeded":not bool(get_setting(db,"root") or get_setting(db,"setup_done")),"formats":list(FORMATS),"requiredFormats":list(REQUIRED),"integration":{"connected":bool(get_setting(db,"sync_url") or get_setting(db,"admin_url")),"name":get_setting(db,"site_name"),"adminUrl":get_setting(db,"admin_url")}}
+    meta={"pdfTextPaused":get_setting(db,"pdf_text_paused")=="1","setupNeeded":not bool(get_setting(db,"root") or get_setting(db,"setup_done")),"formats":list(FORMATS),"requiredFormats":list(REQUIRED),"integration":{"connected":bool(get_setting(db,"sync_url") or get_setting(db,"admin_url")),"name":get_setting(db,"site_name"),"adminUrl":get_setting(db,"admin_url")}}
     root=get_setting(db,"root")
     if not root: return {"root":"","books":[],"languages":[],"synced":get_setting(db,"last_sync"),**meta}
     root=root_of(db)
@@ -802,6 +820,7 @@ def pdf_text_check_run(db,rel=None):
                     if not folder.name.lower().endswith("_kc"):yield folder
     for folder in folders():
         if os.getppid()!=parent or get_setting(db,"root")!=str(root) or (root.stat().st_dev,root.stat().st_ino)!=root_identity:break
+        if rel is None and get_setting(db,"pdf_text_paused")=="1":break
         try:
             p=choose_file(folder,file_matches(folder)["pdf"])
             if not p or not is_regular(p):continue
@@ -1036,7 +1055,7 @@ def archive_selection(root,paths,kinds,all_files=False):
                     p=Path(parent)/name
                     if not name.startswith(".") and not temporary_name(name) and not p.is_symlink() and p.is_file():items.append(p)
         else:
-            for k,ps in file_matches(folder).items():
+            for k,ps in file_matches(folder,include_auxiliary=True).items():
                 if k in kinds:items.extend(ps)
     return items
 
@@ -1685,8 +1704,9 @@ def filename_key(name):
 
 def actual_matches(folder,kind):
     # Hidden work files are excluded; symlinks or non-regular entries still block an automatic operation.
-    return [p for p in folder.iterdir() if not p.name.startswith(".") and not temporary_name(p.name)
-            and p.suffix.lower() in BASE_FORMATS[kind]]
+    paths=[p for p in folder.iterdir() if not p.name.startswith(".") and not temporary_name(p.name)
+           and p.suffix.lower() in BASE_FORMATS[kind]]
+    return word_roles(folder,paths)[0] if kind=="docx" else paths
 
 def is_regular(p):
     return not p.is_symlink() and p.is_file()
@@ -3144,15 +3164,19 @@ def mega_stamp(st):
 def mega_local_files(root,b,previous):
     folder=locate(root,b["path"])
     if mega_identity(folder)!=mega_book_key(b):raise ManagerError(MEGA_ROOT)
-    if locked(folder):raise ManagerError("MEGA: книга открыта для редактирования.")
+    locks=[p.name for p in folder.iterdir() if temporary_name(p.name)]
+    if locks:raise ManagerError("MEGA: книга открыта для редактирования. "+", ".join(locks))
     if any(len(v)>1 for v in b["alternatives"].values()):raise ManagerError("MEGA: сначала устраните повторяющиеся файлы.")
     result={}
-    for info in b["files"].values():
+    additional=b.get("additionalWordFiles",[])
+    if {p.name for p in additional_word_paths(folder)}!={f["name"] for f in additional}:
+        raise ManagerError("MEGA: исходный файл изменился. Повторная проверка позже.")
+    for info in list(b["files"].values())+additional:
         if not info:continue
         path=folder/info["name"];name=mega_cloud_name(path.name)
         if name in result or path.is_symlink():raise ManagerError(MEGA_CONFLICT)
         st=path.stat()
-        if not stat.S_ISREG(st.st_mode) or st.st_size<=0 or st.st_size!=info["size"] or st.st_mtime_ns!=info["modified"]:
+        if not stat.S_ISREG(st.st_mode) or (st.st_size<=0 and info not in additional) or st.st_size!=info["size"] or st.st_mtime_ns!=info["modified"]:
             raise ManagerError("MEGA: исходный файл изменился. Повторная проверка позже.")
         stamp=mega_stamp(st);old=previous.get(name,{})
         digest=old.get("sha") if old.get("stamp")==stamp else hash_file(path).hex()
@@ -3500,6 +3524,11 @@ def dispatch(db,a):
     if action=="set_root": return {"root":set_root(db,a["source"])}
     if action=="scan": return scan(db)
     if action=="pdf_text_check":return pdf_text_check_run(db,a.get("path"))
+    if action=="pdf_text_pause":
+        paused=a.get("paused")
+        if not isinstance(paused,bool):raise ManagerError("Некорректный выбор.")
+        with db:put_setting(db,"pdf_text_paused","1" if paused else "0")
+        return {"pdfTextPaused":paused}
     if action=="epub_branding_get":return branding_settings(db)
     if action=="epub_branding_save":return save_branding(db,a.get("branding"))
     if action in ("author_merge_plan","author_merge"):return author_merge(db,a,action=="author_merge")
@@ -3592,6 +3621,10 @@ def dispatch(db,a):
         return {"book":b}
     if action=="open_folder": return {"openPath":str(folder)}
     if action=="open_file": return {"openPath":str(selected_file(folder,a["kind"]))}
+    if action=="open_aux_word":
+        p=next((p for p in additional_word_paths(folder) if p.name==a.get("name")),None)
+        if p is None or not is_regular(p):raise ManagerError("Файл отсутствует или найдено несколько вариантов.")
+        return {"openPath":str(p)}
     if action=="image": return {"data":thumb(selected_file(folder,a["kind"]),int(a.get("limit",400)))}
     if action=="save_description": return {"name":save_desc(folder,a.get("text"))}
     if action=="attach":
@@ -3669,6 +3702,9 @@ def main():
         data_dir=Path(sys.argv[1]).expanduser()
         a=json.load(sys.stdin)
         language=a.get("uiLanguage","ru")
+        if a.get("action")=="pdf_text_check":
+            try:os.nice(8)
+            except (AttributeError,OSError):pass
         with contextlib.closing(catalog_state(data_dir)) as db:
             result=dispatch(db,a)
         print(json.dumps({"ok":True,**localized_result(result,language)},ensure_ascii=False))
