@@ -6,6 +6,7 @@ import copy
 import csv
 import datetime as dt
 import hashlib
+import html
 import io
 import json
 import os
@@ -33,7 +34,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.6.2"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -164,7 +165,7 @@ def choose_file(folder, paths):
     similar = [p for p in paths if norm(p.stem)==norm(folder.name)]
     return similar[0] if len(similar)==1 else (paths[0] if len(paths)==1 else None)
 
-VALIDATION_VERSION=2
+VALIDATION_VERSION=3
 class ValidationCache:
     """Only diagnostics, never book content, are kept in the local catalog."""
     def __init__(self,db):
@@ -172,6 +173,7 @@ class ValidationCache:
         self.entries={r["path"]:(r["stamp"],r["result"]) for r in db.execute("SELECT path,stamp,result FROM validation_cache")}
         self.changes=[]
         self.seen=set()
+        self.pdf_text={r["path"]:(r["stamp"],r["result"]) for r in db.execute("SELECT path,stamp,result FROM pdf_text_cache")}
     def check(self,p,st):
         key=str(p)
         stamp=":".join(map(str,(VALIDATION_VERSION,st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)))
@@ -185,6 +187,13 @@ class ValidationCache:
         self.entries[key]=(stamp,value)
         self.changes.append((key,stamp,value))
         return result
+    def text_check(self,p,st):
+        stamp=pdf_text_stamp(st)
+        prior=self.pdf_text.get(str(p))
+        if prior and prior[0]==stamp:
+            try:return json.loads(prior[1])
+            except (ValueError,TypeError):pass
+        return {"status":"pending","pages":0,"textPages":0}
     def finish(self,prune=False):
         if not self.changes and not prune:return
         with self.db:
@@ -302,6 +311,8 @@ def file_info(folder,p,deep=False,cache=None):
     ignored=False
     if cache and result["issue"] and result.get("severity")=="warning" and not (result.get("epubCheck") and not result["epubCheck"].get("cover")):
         ignored=bool(cache.db.execute("SELECT 1 FROM ignored_warnings WHERE path=? AND stamp=? AND issue=?",(str(p),file_stamp(p),result["issue"])).fetchone())
+    if cache and p.suffix.lower()==".pdf" and not result["issue"]:
+        result={**result,"pdfTextCheck":cache.text_check(p,st)}
     return {"name":p.name,"size":st.st_size,"modified":st.st_mtime_ns,
             **result,"ignored":ignored,"canonical":same_name(p.stem,folder.name),
             "expected":folder.name+p.suffix}
@@ -325,6 +336,9 @@ def book_record(root, folder, deep=False,cache=None):
             ext=f.get("correctExtension")
             code="extension" if ext and ext!=chosen.suffix.lower() else "empty" if not f["size"] else "cover" if k=="epub" and f.get("epubCheck") and not f["epubCheck"].get("error") else k if k in ("pdf","docx","epub") else "other"
             warn(code,k.upper()+": "+f["issue"],k,f["name"],folder.name+ext if code=="extension" else "")
+        if k=="pdf" and f and f.get("pdfTextCheck"):
+            check=f["pdfTextCheck"]
+            if check["status"] in PDF_TEXT_WARNINGS:warn("pdf_text",PDF_TEXT_WARNINGS[check["status"]],k,f["name"])
         for path in paths:
             if not same_name(path.stem,folder_name): warn("name",k.upper()+": имя отличается от папки",k,path.name,folder.name+path.suffix)
     present=sum(1 for k in REQUIRED if files[k] and files[k]["size"]>0)
@@ -354,6 +368,7 @@ def catalog_state(data_dir):
       CREATE TABLE IF NOT EXISTS online_metadata(id TEXT PRIMARY KEY, details TEXT NOT NULL);
       CREATE TRIGGER IF NOT EXISTS online_metadata_delete AFTER DELETE ON online_books BEGIN DELETE FROM online_metadata WHERE id=OLD.id; END;
       CREATE TABLE IF NOT EXISTS validation_cache(path TEXT PRIMARY KEY, stamp TEXT NOT NULL, result TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS pdf_text_cache(path TEXT PRIMARY KEY, stamp TEXT NOT NULL, result TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS readiness_roots(root TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS readiness(root TEXT NOT NULL, book_id TEXT NOT NULL, birth TEXT NOT NULL, ready INTEGER NOT NULL, ready_at TEXT NOT NULL, estimated INTEGER NOT NULL, requirements TEXT NOT NULL, manual_at TEXT NOT NULL DEFAULT '', PRIMARY KEY(root,book_id,birth));
       CREATE TABLE IF NOT EXISTS mockup_edits(folder_id TEXT PRIMARY KEY, stamp TEXT NOT NULL, placement TEXT NOT NULL);
@@ -741,7 +756,65 @@ def scan(db):
     for b in books:
         key=(b["languageCode"],norm(b["title"]),norm(b["author"]))
         b["duplicate"]=counts[key]>1
-    return {"root":str(root),"books":books,"languages":hierarchy,"synced":synced,"errors":errors,"authorAliases":alias_rows,**meta}
+    return {"root":str(root),"books":books,"languages":hierarchy,"synced":synced,"errors":errors,"authorAliases":alias_rows,"epubBranding":branding_settings(db)["enabled"],**meta}
+
+# PDF text extraction is separate from the fast structural scan. No OCR, no
+# file changes, no text sent anywhere; cache only counts and a revision stamp.
+PDF_TEXT_WARNINGS={
+    "no_text":"PDF: нет достаточного текста",
+    "restricted":"PDF: извлечение текста ограничено",
+    "unverified":"PDF: не удалось проверить текстовый слой",
+}
+
+def pdf_text_stamp(st):
+    return ":".join(map(str,(2,st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)))
+
+def classify_pdf_text(raw):
+    if not isinstance(raw,dict):raise ValueError("invalid result")
+    pages,text_pages=raw.get("pages"),raw.get("textPages")
+    if type(pages) is not int or type(text_pages) is not int or not 0<=text_pages<=pages:
+        raise ValueError("invalid counts")
+    state=raw.get("status")
+    if state=="ok" and pages>0:
+        state="readable" if text_pages else "no_text"
+    elif state not in ("restricted","unverified"):raise ValueError("invalid PDF status")
+    return {"status":state,"pages":pages,"textPages":text_pages}
+
+def extract_pdf_text_counts(path):
+    validator=os.environ.get("BWM_PDF_VALIDATOR")
+    if not validator:return {"status":"unverified","pages":0,"textPages":0}
+    try:
+        result=subprocess.run([validator,"--check-pdf-text",str(path)],check=True,timeout=180,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        return classify_pdf_text(json.loads(result.stdout))
+    except (OSError,subprocess.SubprocessError,ValueError,TypeError):
+        return {"status":"unverified","pages":0,"textPages":0}
+
+def pdf_text_check_run(db,rel=None):
+    root=root_of(db);root_identity=(root.stat().st_dev,root.stat().st_ino)
+    previous={r["path"]:r["stamp"] for r in db.execute("SELECT path,stamp FROM pdf_text_cache")}
+    parent=os.getppid();count=0
+    def folders():
+        if rel is not None:
+            yield locate(root,rel);return
+        for lang in subdirs(root):
+            for cat in subdirs(lang):
+                for folder in subdirs(cat):
+                    if not folder.name.lower().endswith("_kc"):yield folder
+    for folder in folders():
+        if os.getppid()!=parent or get_setting(db,"root")!=str(root) or (root.stat().st_dev,root.stat().st_ino)!=root_identity:break
+        try:
+            p=choose_file(folder,file_matches(folder)["pdf"])
+            if not p or not is_regular(p):continue
+            st=p.stat();stamp=pdf_text_stamp(st)
+            if rel is None and previous.get(str(p))==stamp:continue
+            if inspect_file(p,st.st_size)["issue"]:continue
+            result=extract_pdf_text_counts(p)
+            if not is_regular(p) or pdf_text_stamp(p.stat())!=stamp or locate(root,str(folder.relative_to(root)))!=folder:continue
+            with db:db.execute("INSERT INTO pdf_text_cache(path,stamp,result) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,result=excluded.result",
+                (str(p),stamp,json.dumps(result)))
+            count+=1
+        except (OSError,ManagerError,ValueError):continue
+    return {"checked":count}
 
 def get_book(db,rel,deep=False):
     root=root_of(db); folder=locate(root,rel)
@@ -1052,14 +1125,29 @@ def current_cover(metadata,manifest):
         return found
     return None
 
+def credit_item(z,base,manifest):
+    matches=[]
+    for item in manifest.findall(xml_q("item")):
+        if not item.get("id","").startswith("bwm-site-credit"):continue
+        path=safe_zip_path(base,item.get("href",""))
+        if path not in z.namelist() or z.getinfo(path).file_size>65536:continue
+        try:page=ET.fromstring(z.read(path))
+        except ET.ParseError:continue
+        if any(x.tag=="{"+XHTML+"}meta" and x.get("name")=="bwm-site-credit" and x.get("content")=="1" for x in page.iter()):
+            matches.append(item)
+    if len(matches)>1:raise ManagerError("В EPUB обнаружено несколько страниц сайта.")
+    return matches[0] if matches else None
+
 def epub_info(path):
     try:
         with zipfile.ZipFile(path) as z:
-            opf,p,m,manifest,_=epub_package(z)
-            c=current_cover(m,manifest)
-            if c is None: return {"cover":False}
-            f=safe_zip_path(str(PurePosixPath(opf).parent),c.get("href",""))
-            return {"cover":f in z.namelist() and z.getinfo(f).file_size>0,"type":c.get("media-type","")}
+            opf,p,m,manifest,spine=epub_package(z)
+            c=current_cover(m,manifest);base=str(PurePosixPath(opf).parent)
+            info={"cover":False}
+            if c is not None:
+                f=safe_zip_path(base,c.get("href",""))
+                info.update(cover=f in z.namelist() and z.getinfo(f).file_size>0,type=c.get("media-type",""))
+            return info
     except Exception as e: return {"cover":False,"error":str(e)}
 
 def unique_id(manifest,seed):
@@ -1075,15 +1163,266 @@ def jpeg_as_png(jpg):
         subprocess.run(["/usr/bin/sips","-s","format","png",str(jpg),"--out",str(out)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
         return out.read_bytes()
 
-def embed_cover(epub,jpg):
-    jpg_data=jpg.read_bytes()
-    if not jpg_data.startswith(b"\xff\xd8\xff") or len(jpg_data)>30*1024*1024:
+BRAND_DEFAULT={"enabled":False,"text":"","url":"","placement":"after_cover","section":1}
+BRAND_PLACEMENTS=("after_cover","after_title","after_section","end","every_section")
+BRAND_START="<!--bwm-credit-start-v1-->"
+BRAND_END="<!--bwm-credit-end-v1-->"
+BRAND_FOOTER=re.compile(re.escape(BRAND_START)+r'<p xmlns="'+re.escape(XHTML)+r'" class="bwm-credit" style="text-align:center; margin:2em 0 1em; font-size:0.9em;">[^<]*(?:<br/><a href="[^"]+">[^<]+</a>)?</p>'+re.escape(BRAND_END))
+
+def validate_branding(value):
+    if not isinstance(value,dict):raise ManagerError("Некорректные настройки отметки EPUB.")
+    enabled=value.get("enabled",False);text=value.get("text","");url=value.get("url","");placement=value.get("placement","after_cover");section=value.get("section",1)
+    if type(enabled) is not bool or not isinstance(text,str) or not isinstance(url,str) or placement not in BRAND_PLACEMENTS or type(section) is not int or not 1<=section<=10000:
+        raise ManagerError("Некорректные настройки отметки EPUB.")
+    text=text.strip();url=url.strip()
+    if len(text)>300 or any(ord(c)<32 for c in text) or len(url)>1000 or any(ord(c)<33 for c in url) or (enabled and not text and not url):
+        raise ManagerError("Введите текст до 300 символов или HTTPS-ссылку.")
+    if url:
+        try:
+            parsed=urllib.parse.urlsplit(url)
+            valid=parsed.scheme=="https" and bool(parsed.hostname) and not parsed.username and not parsed.password and not parsed.port and bool(re.fullmatch(r"[a-zA-Z0-9.-]+",parsed.hostname)) and not any(c in url for c in "\\<>")
+        except ValueError:valid=False
+        if not valid:raise ManagerError("Введите корректную HTTPS-ссылку.")
+    return {"enabled":enabled,"text":text,"url":url,"placement":placement,"section":section}
+
+def branding_settings(db):
+    raw=get_setting(db,"epub_branding")
+    return validate_branding(json.loads(raw)) if raw else dict(BRAND_DEFAULT)
+
+def save_branding(db,value):
+    settings=validate_branding(value)
+    with db:put_setting(db,"epub_branding",json.dumps(settings,ensure_ascii=False))
+    return settings
+
+def site_credit_settings(db,language):
+    settings=branding_settings(db)
+    if not settings["enabled"]:return None
+    return {**settings,"language":language if language in LANGS else "en"}
+
+def credit_link(site):
+    url=site.get("url","")
+    if not url:return ""
+    return '<a href="'+html.escape(url,quote=True)+'">'+html.escape(url.removeprefix("https://") if hasattr(url,"removeprefix") else url[8:])+'</a>'
+
+def credit_page(site):
+    lang=site["language"]
+    name=html.escape(site.get("text",""));link=credit_link(site)
+    title=name or html.escape(site.get("url",""))
+    return (f'<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="{XHTML}" xml:lang="{lang}" lang="{lang}"><head><title>{title}</title>'
+        '<meta name="bwm-site-credit" content="1"/><style type="text/css">body { margin: 12%; text-align: center; } '
+        'h1 { font-size: 1.65em; font-weight: bold; margin-top: 2em; margin-bottom: 1em; } '
+        'p { margin: 1em 0; line-height: 1.5; } a { text-decoration: underline; }</style></head>'
+        f'<body><div>{("<h1>"+name+"</h1>") if name else ""}{("<p>"+link+"</p>") if link else ""}</div></body></html>').encode("utf-8")
+
+def credit_footer(site):
+    return (BRAND_START+'<p xmlns="'+XHTML+'" class="bwm-credit" style="text-align:center; margin:2em 0 1em; font-size:0.9em;">'
+        +html.escape(site.get("text",""))+("<br/>"+credit_link(site) if site.get("url") else "")+"</p>"+BRAND_END)
+
+def edit_credit_footer(raw,site=None):
+    # Preserve the chapter byte-for-byte except for our marked paragraph.
+    if BRAND_START.encode() not in raw and BRAND_END.encode() not in raw and site is None:return raw
+    try:
+        text=raw.decode("utf-8")
+        declaration=re.match(r"^\ufeff?<\?xml[^?]*encoding=[\"']([^\"']+)",text,re.I)
+        if declaration and declaration.group(1).lower() not in ("utf-8","utf8"):raise ValueError()
+        root=ET.fromstring(raw)
+        if sum(x.tag=="{"+XHTML+"}body" for x in root.iter())!=1:raise ValueError()
+        clean,n=BRAND_FOOTER.subn("",text)
+        if n>1 or BRAND_START in clean or BRAND_END in clean:raise ValueError()
+        if site:
+            endings=list(re.finditer(r"</(?:[A-Za-z_][\w.-]*:)?body\s*>",clean))
+            if len(endings)!=1:raise ValueError()
+            i=endings[0].start();clean=clean[:i]+credit_footer(site)+clean[i:]
+        ET.fromstring(clean.encode("utf-8"))
+        return clean.encode("utf-8")
+    except (UnicodeError,ValueError,ET.ParseError):
+        raise ManagerError("Не удалось безопасно добавить отметку в раздел EPUB.")
+
+def new_epub_href(src,base,manifest,updates,seed,ext):
+    used=set(src.namelist())|set(updates)
+    for item in manifest.findall(xml_q("item")):
+        used.add(safe_zip_path(base,item.get("href","")))
+    n=0
+    while True:
+        href=seed+("-"+str(n) if n else "")+ext
+        if safe_zip_path(base,href) not in used:return href
+        n+=1
+
+def ensure_credit_cover(src,opf,package,metadata,manifest,spine,cover,updates):
+    base=str(PurePosixPath(opf).parent)
+    if not package.get("version","").startswith(("2","3")) or any(x.get("property")=="rendition:layout" and (x.text or "").strip()=="pre-paginated" for x in metadata) or any("rendition:layout-pre-paginated" in x.get("properties","").split() for x in spine):
+        raise ManagerError("Страницу сайта нельзя безопасно добавить в EPUB с фиксированной вёрсткой.")
+    refs=spine.findall(xml_q("itemref"))
+    if not refs:raise ManagerError("Не удалось определить первую страницу EPUB.")
+    image_path=safe_zip_path(base,cover.get("href",""))
+    first=next((item for item in manifest.findall(xml_q("item")) if item.get("id")==refs[0].get("idref")),None)
+    if first is None:raise ManagerError("Не удалось определить первую страницу EPUB.")
+    first_path=safe_zip_path(base,first.get("href",""))
+    is_cover=first_path==image_path
+    ambiguous=False
+    if not is_cover:
+        if first.get("media-type")!="application/xhtml+xml":raise ManagerError("Не удалось определить первую страницу EPUB.")
+        raw=updates.get(first_path)
+        if raw is None:
+            if src.getinfo(first_path).file_size>2*1024*1024:raise ManagerError("Не удалось определить первую страницу EPUB.")
+            raw=src.read(first_path)
+        page=ET.fromstring(raw)
+        body=next((x for x in page.iter() if x.tag=="{"+XHTML+"}body"),None)
+        if body is None:raise ManagerError("Не удалось определить первую страницу EPUB.")
+        for x in body.iter():
+            tag=x.tag.rsplit("}",1)[-1].lower()
+            if tag in ("img","image","svg","object","picture","iframe"):
+                ambiguous=True
+                for key,val in x.attrib.items():
+                    if key.rsplit("}",1)[-1] in ("src","href","data"):
+                        try:
+                            if safe_zip_path(str(PurePosixPath(first_path).parent),val)==image_path:is_cover=True
+                        except ManagerError:pass
+        # Explicitly marked cover in the EPUB 2 guide can have extra text.
+        guide=package.find(xml_q("guide"))
+        if guide is not None:
+            for x in guide:
+                if x.get("type","").lower()=="cover":
+                    if safe_zip_path(base,x.get("href",""))!=first_path:raise ManagerError("Не удалось определить первую страницу EPUB.")
+                    is_cover=True
+        if is_cover and not first.get("id","").startswith("bwm-cover-page") and (len("".join(body.itertext()).strip())>120 and not (guide is not None and any(x.get("type","").lower()=="cover" for x in guide))):
+            raise ManagerError("Не удалось определить первую страницу EPUB.")
+    if not is_cover:
+        # Metadata-only covers are common; create an actual cover spine page.
+        # Never infer that an unmarked image-heavy first page is a chapter.
+        if ambiguous or first.get("id","").startswith("bwm-site-credit"):
+            raise ManagerError("Не удалось определить первую страницу EPUB.")
+        href=new_epub_href(src,base,manifest,updates,"bwm-cover-display",".xhtml");pid=unique_id(manifest,"bwm-cover-page")
+        ET.SubElement(manifest,xml_q("item"),{"id":pid,"href":href,"media-type":"application/xhtml+xml"})
+        spine.insert(0,ET.Element(xml_q("itemref"),{"idref":pid}))
+        image=html.escape(cover.get("href",""),quote=True)
+        updates[safe_zip_path(base,href)]=(f'<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="{XHTML}"><head><title>Cover</title></head><body style="margin:0;text-align:center;"><div><img src="{image}" alt="Cover" style="max-width:100%;max-height:100%;"/></div></body></html>').encode("utf-8")
+        if package.get("version","").startswith("2"):
+            guide=package.find(xml_q("guide"))
+            if guide is None:guide=ET.SubElement(package,xml_q("guide"))
+            ET.SubElement(guide,xml_q("reference"),{"type":"cover","title":"Cover","href":href})
+    return spine.findall(xml_q("itemref"))[0].get("idref")
+
+def title_page_ref(src,base,package,metadata,manifest,sections,updates):
+    # EPUB 2 guide references and EPUB 3 navigation landmarks are preferable
+    # to guessing from the filename or the text of a title page.
+    targets=set()
+    def add_target(directory,href):
+        try:
+            if href and "#" not in href:targets.add(safe_zip_path(directory,href))
+        except ManagerError:pass
+    guide=package.find(xml_q("guide"))
+    if guide is not None:
+        for ref in guide:
+            if ref.get("type","").lower() in ("title-page","titlepage"):
+                add_target(base,ref.get("href",""))
+    for item in manifest.findall(xml_q("item")):
+        if "nav" not in item.get("properties","").split():continue
+        try:
+            path=safe_zip_path(base,item.get("href",""))
+            if src.getinfo(path).file_size>2*1024*1024:continue
+            nav=ET.fromstring(src.read(path))
+            for link in nav.iter("{"+XHTML+"}a"):
+                if "titlepage" in link.get("{http://www.idpf.org/2007/ops}type","").split():
+                    add_target(str(PurePosixPath(path).parent),link.get("href",""))
+        except (ManagerError,KeyError,ET.ParseError):continue
+    designated=[ref for ref,path in sections if path in targets]
+    if len(designated)==1:return designated[0]
+    # A marked EPUB 3 title page or a short front-matter document with the
+    # book title is a useful fallback. Never insert after a lengthy chapter.
+    title_nodes=metadata.findall("{http://purl.org/dc/elements/1.1/}title")
+    titles={norm("".join(x.itertext())) for x in title_nodes}
+    titles.discard("")
+    candidates=[]
+    for i,(ref,path) in enumerate(sections[:4]):
+        try:
+            if path in updates:raw=updates[path]
+            else:
+                if src.getinfo(path).file_size>2*1024*1024:continue
+                raw=src.read(path)
+            page=ET.fromstring(raw)
+            body=page.find("{"+XHTML+"}body")
+            if body is None:continue
+            content=" ".join(" ".join(body.itertext()).split())
+            if len(content)>500:continue
+            marked=any("titlepage" in x.get("{http://www.idpf.org/2007/ops}type","").split() or "doc-titlepage" in x.get("role","").split() for x in (page,*body.iter()))
+            name=norm(PurePosixPath(path).stem).replace(" ","")
+            named=name in ("title","titlepage","booktitle","titletitle") or name.startswith("titlepage")
+            heading=any(norm("".join(x.itertext())) in titles for x in body.iter() if x.tag.rsplit("}",1)[-1] in ("h1","h2","h3","p"))
+            if marked or (named and (heading or len(content)<200)):candidates.append((2,i,ref))
+            elif i==0 and heading:candidates.append((1,i,ref))
+        except (KeyError,ET.ParseError,ValueError):continue
+    if not candidates:return None
+    candidates.sort(key=lambda v:(-v[0],v[1]))
+    return candidates[0][2]
+
+def apply_epub_branding(src,opf,package,metadata,manifest,spine,cover,updates,site):
+    base=str(PurePosixPath(opf).parent)
+    cover_id=ensure_credit_cover(src,opf,package,metadata,manifest,spine,cover,updates)
+    credit=credit_item(src,base,manifest)
+    credit_id=credit.get("id") if credit is not None else None
+    if credit is not None:
+        for ref in list(spine.findall(xml_q("itemref"))):
+            if ref.get("idref")==credit_id:spine.remove(ref)
+    items={x.get("id"):x for x in manifest.findall(xml_q("item"))}
+    sections=[];seen=set()
+    for ref in spine.findall(xml_q("itemref")):
+        iid=ref.get("idref");item=items.get(iid)
+        if item is None or iid==cover_id or ref.get("linear","yes")=="no" or item.get("media-type")!="application/xhtml+xml" or "nav" in item.get("properties","").split():
+            continue
+        path=safe_zip_path(base,item.get("href",""))
+        if path in seen:continue
+        seen.add(path);sections.append((ref,path))
+    if site["placement"] in ("after_section","every_section") and not sections:
+        raise ManagerError("В EPUB нет подходящих текстовых разделов.")
+    for ref,path in sections:
+        raw=updates.get(path)
+        if raw is None:
+            if src.getinfo(path).file_size>16*1024*1024:raise ManagerError("Раздел EPUB слишком большой для безопасного изменения.")
+            raw=src.read(path)
+        updated=edit_credit_footer(raw,site if site["placement"]=="every_section" else None)
+        if updated!=raw:updates[path]=updated
+    if site["placement"]=="every_section":
+        # Keep an old generated page resource if any, but outside reading order.
+        return {"footers":[p for _,p in sections],"page":None,"index":None}
+    if credit is None:
+        href=new_epub_href(src,base,manifest,updates,"bwm-site-credit",".xhtml");cid=unique_id(manifest,"bwm-site-credit")
+        ET.SubElement(manifest,xml_q("item"),{"id":cid,"href":href,"media-type":"application/xhtml+xml"})
+    else:
+        cid=credit_id;href=credit.get("href")
+    if site["placement"]=="after_cover":index=1
+    elif site["placement"]=="after_title":
+        title_ref=title_page_ref(src,base,package,metadata,manifest,sections,updates)
+        index=list(spine).index(title_ref)+1 if title_ref is not None else 1
+    elif site["placement"]=="end":index=len(spine)
+    else:
+        if site["section"]>len(sections):raise ManagerError("В EPUB меньше разделов, чем указано в настройках отметки.")
+        index=list(spine).index(sections[site["section"]-1][0])+1
+    spine.insert(index,ET.Element(xml_q("itemref"),{"idref":cid}))
+    path=safe_zip_path(base,href);updates[path]=credit_page(site)
+    return {"footers":[],"page":path,"index":index,"id":cid}
+
+def verify_epub_branding(z,result):
+    if result["page"]:
+        opf,p,m,manifest,spine=epub_package(z)
+        refs=list(spine)
+        if result["index"]>=len(refs) or refs[result["index"]].get("idref")!=result["id"] or BRAND_START.encode() in z.read(result["page"]):
+            raise ManagerError("Не удалось проверить отметку EPUB.")
+    else:
+        for path in result["footers"]:
+            raw=z.read(path)
+            if raw.count(BRAND_START.encode())!=1 or raw.count(BRAND_END.encode())!=1:raise ManagerError("Не удалось проверить отметку EPUB.")
+
+def embed_cover(epub,jpg,site=None):
+    if jpg is None and not site:raise ManagerError("Сначала настройте подключение.")
+    jpg_data=jpg.read_bytes() if jpg else None
+    if jpg_data is not None and (not jpg_data.startswith(b"\xff\xd8\xff") or len(jpg_data)>30*1024*1024):
         raise ManagerError("Выберите корректную JPEG-обложку до 30 МБ.")
     fd,tmp=tempfile.mkstemp(prefix=".bookworkflow-epub-",suffix=".epub",dir=str(epub.parent)); os.close(fd)
     try:
         with zipfile.ZipFile(epub) as src:
-            if "META-INF/signatures.xml" in src.namelist(): raise ManagerError("Подписанный EPUB не изменяется.")
-            if "META-INF/encryption.xml" in src.namelist() or any(x.flag_bits & 1 for x in src.infolist()): raise ManagerError("Зашифрованный EPUB не поддерживается.")
+            if "meta-inf/signatures.xml" in {n.lower() for n in src.namelist()}: raise ManagerError("Подписанный EPUB не изменяется.")
+            if "meta-inf/encryption.xml" in {n.lower() for n in src.namelist()} or any(x.flag_bits & 1 for x in src.infolist()): raise ManagerError("Зашифрованный EPUB не поддерживается.")
             opf,package,metadata,manifest,spine=epub_package(src)
             cover=current_cover(metadata,manifest)
             replacing=cover is not None
@@ -1095,10 +1434,12 @@ def embed_cover(epub,jpg):
                 target=safe_zip_path(base,cover.get("href",""))
                 media=cover.get("media-type","")
                 if target not in src.namelist(): raise ManagerError("Существующая обложка отсутствует в EPUB.")
-                if media=="image/jpeg": updates[target]=jpg_data
-                elif media=="image/png": updates[target]=jpeg_as_png(jpg)
-                else: raise ManagerError("Существующая обложка имеет неподдерживаемый тип "+media+". Файл не изменён.")
+                if jpg is not None:
+                    if media=="image/jpeg": updates[target]=jpg_data
+                    elif media=="image/png": updates[target]=jpeg_as_png(jpg)
+                    else: raise ManagerError("Существующая обложка имеет неподдерживаемый тип "+media+". Файл не изменён.")
             else:
+                if jpg is None:raise ManagerError("Сначала вставьте обложку EPUB.")
                 guide=package.find(xml_q("guide"))
                 if guide is not None and any(x.get("type","").lower()=="cover" for x in guide):
                     raise ManagerError("В EPUB есть нестандартная страница обложки. Для безопасной замены нужен отдельный разбор.")
@@ -1129,6 +1470,9 @@ def embed_cover(epub,jpg):
                     for item in legacy[1:]: metadata.remove(item)
                 elif version.startswith("2"):
                     ET.SubElement(metadata,xml_q("meta"),{"name":"cover","content":image_id})
+            if site:
+                brand_result=apply_epub_branding(src,opf,package,metadata,manifest,spine,cover,updates,site)
+            if site or not replacing:
                 updates[opf]=ET.tostring(package,encoding="utf-8",xml_declaration=True)
             with zipfile.ZipFile(tmp,"w",allowZip64=True) as out:
                 out.writestr("mimetype",b"application/epub+zip",compress_type=zipfile.ZIP_STORED)
@@ -1142,7 +1486,9 @@ def embed_cover(epub,jpg):
         with zipfile.ZipFile(tmp) as check:
             bad=check.testzip()
             if bad: raise ManagerError("Проверка нового EPUB не пройдена: "+bad)
-            if check.infolist()[0].filename!="mimetype" or not epub_info(Path(tmp)).get("cover"): raise ManagerError("Проверка обложки не пройдена.")
+            verified=epub_info(Path(tmp))
+            if check.infolist()[0].filename!="mimetype" or not verified.get("cover"): raise ManagerError("Проверка обложки не пройдена.")
+            if site:verify_epub_branding(check,brand_result)
         os.chmod(tmp,stat.S_IMODE(epub.stat().st_mode))
         os.replace(tmp,epub)
     finally:
@@ -1458,26 +1804,28 @@ def auto_fix_plan(root,paths,code,cache=None):
         jobs.append({"path":rel,"token":plan["token"],"count":n+e+c})
     return {"jobs":jobs,"names":names,"extensions":extensions,"covers":covers,"skipped":skipped}
 
-def insert_cover_backup(folder,epub,jpg):
-    return embed_cover_backup(folder,epub,jpg,automatic=True)
+def insert_cover_backup(folder,epub,jpg,site=None):
+    return embed_cover_backup(folder,epub,jpg,automatic=True,site=site)
 
-def embed_cover_backup(folder,epub,jpg,automatic=False):
+def embed_cover_backup(folder,epub,jpg,automatic=False,site=None):
     if automatic and not safe_cover_candidate(epub,jpg):raise ManagerError("Обложку нужно проверить вручную.")
-    if not is_regular(epub) or not is_regular(jpg) or locked(folder) or actual_matches(folder,"epub")!=[epub] or actual_matches(folder,"jpg")!=[jpg]:
+    if not is_regular(epub) or locked(folder) or actual_matches(folder,"epub")!=[epub] or (jpg is not None and (not is_regular(jpg) or actual_matches(folder,"jpg")!=[jpg])):
         raise ManagerError("Несколько файлов этого типа. Сначала устраните неоднозначность.")
-    if jpg.stat().st_size>30*1024*1024:raise ManagerError("Выберите корректную JPEG-обложку до 30 МБ.")
-    before=file_stamp(epub);jpg_before=file_stamp(jpg)
+    if jpg is not None and jpg.stat().st_size>30*1024*1024:raise ManagerError("Выберите корректную JPEG-обложку до 30 МБ.")
+    before=file_stamp(epub);jpg_before=file_stamp(jpg) if jpg else None
+    def jpg_changed():return jpg is not None and (not is_regular(jpg) or file_stamp(jpg)!=jpg_before)
     with tempfile.TemporaryDirectory(prefix=".bwm-cover-",dir=str(folder)) as work:
         staged=Path(work)/"book.epub";shutil.copy2(epub,staged)
-        embed_cover(staged,jpg)
-        if not epub_info(staged).get("cover") or locked(folder) or not is_regular(epub) or not is_regular(jpg) or file_stamp(epub)!=before or file_stamp(jpg)!=jpg_before:
+        embed_cover(staged,jpg,site)
+        info=epub_info(staged)
+        if not info.get("cover") or locked(folder) or not is_regular(epub) or file_stamp(epub)!=before or jpg_changed():
             raise ManagerError("Файл уже существует или изменился.")
         backup=folder/(".bookworkflow-cover-"+os.urandom(8).hex()+".epub")
         # Backup must be complete before the original is replaced.
         shutil.copy2(epub,backup)
         if hash_file(backup)!=hash_file(epub) or file_stamp(epub)!=before or locked(folder):
             raise ManagerError("Файл уже существует или изменился.")
-        if file_stamp(jpg)!=jpg_before or not is_regular(jpg):raise ManagerError("Файл уже существует или изменился.")
+        if jpg_changed():raise ManagerError("Файл уже существует или изменился.")
         os.replace(staged,epub)
 
 def auto_fix_apply(db,root,jobs,code):
@@ -1494,7 +1842,7 @@ def auto_fix_apply(db,root,jobs,code):
             # The cover is processed before file renames, using the previewed paths.
             if plan["cover"]:
                 try:
-                    insert_cover_backup(folder,folder/plan["cover"]["epub"],folder/plan["cover"]["jpg"]);changes+=1
+                    insert_cover_backup(folder,folder/plan["cover"]["epub"],folder/plan["cover"]["jpg"],site_credit_settings(db,lang_code(folder.parent.parent.name)));changes+=1
                     for move in plan["moves"]:
                         if move["src"]==plan["cover"]["epub"]:move["stamp"]=file_stamp(folder/move["src"])
                 except Exception as e:failures.append({"path":rel,"error":str(e)})
@@ -2462,10 +2810,14 @@ def author_merge(db,a,apply=False):
 
 # Optional, local-first MEGA backup. All writes are confined to a newly created,
 # account-bound namespace. No credentials, shared links, rm or sync commands.
-MEGA_COMMANDS=("whoami","df","ls","mkdir","put","mv","get")
+MEGA_COMMANDS=("whoami","df","ls","mkdir","put","mv","get","transfers")
 MEGA_HANDLE=re.compile(r"H:[A-Za-z0-9_-]{8}")
 MEGA_NS=re.compile(r"/Book Workflow Manager-[a-f0-9]{12}")
 MEGA_ERROR="MEGA: операция не подтверждена. Проверьте подключение и облачную папку."
+MEGA_OFFLINE="MEGA CMD не отвечает. Копирование будет продолжено после восстановления подключения."
+
+class MegaUnavailable(ManagerError):
+    pass
 MEGA_REVIEW="MEGA: требуется проверка. Предыдущие версии сохранены; повторная загрузка заблокирована."
 MEGA_QUOTA="MEGA: недостаточно свободного места."
 MEGA_ROOT="MEGA: исходная папка библиотеки изменилась или недоступна."
@@ -2480,11 +2832,38 @@ def mega_component(name):
         raise ManagerError("MEGA: имя файла или папки не поддерживается.")
     return name
 
+def mega_cloud_name(name):
+    # Preserve every name accepted by older releases. Encode only unsupported
+    # components, never rename the user's local or website files. The prefix
+    # and escaping are reversible; collisions with literal names fail closed.
+    name=unicodedata.normalize("NFC",str(name))
+    try:return mega_component(name)
+    except ManagerError:pass
+    if not name or name in (".","..") or "/" in name or "\x00" in name:raise ManagerError(MEGA_CONFLICT)
+    leading=len(name)-len(name.lstrip());trailing=len(name.rstrip())
+    encoded="~BWM~"+"".join("".join("%%%02X"%b for b in c.encode("utf-8")) if c in "%\\*?[]<>" or ord(c)<32 or ord(c)==127 or i<leading or i>=trailing else c for i,c in enumerate(name))
+    # A long escaped name can exceed local temporary staging limits.
+    if len(encoded.encode("utf-8"))>240:
+        suffix=Path(name).suffix
+        suffix=suffix if re.fullmatch(r"\.[A-Za-z0-9]{1,12}",suffix) else ""
+        encoded="~BWM~sha256-"+hashlib.sha256(name.encode("utf-8")).hexdigest()+suffix
+    return mega_component(encoded)
+
+def mega_original_name(remote,record):
+    name=record.get("originalName",remote)
+    if not isinstance(name,str) or mega_cloud_name(name)!=remote:raise ManagerError(MEGA_CONFLICT)
+    return name
+
+def mega_record_file(local,handle):
+    out={k:local[k] for k in ("sha","stamp","size")};out["handle"]=handle
+    if "originalName" in local:out["originalName"]=local["originalName"]
+    return out
+
 def mega_parts(rel,depth=3):
     p=PurePosixPath(rel)
     if p.is_absolute() or len(p.parts)!=depth or any(x.startswith(".") for x in p.parts):
         raise ManagerError(MEGA_ROOT)
-    return tuple(mega_component(x) for x in p.parts)
+    return tuple(mega_cloud_name(x) for x in p.parts)
 
 def mega_identity(path):
     st=path.stat()
@@ -2542,19 +2921,88 @@ class MegaCLI:
         if command not in MEGA_COMMANDS:raise ManagerError(MEGA_ERROR)
         env=dict(os.environ);env["PATH"]=str(self.directory)+":/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
         # No shell expansion, account secrets or raw console logs in the catalog.
-        try:
-            p=subprocess.run([str(self.directory/("mega-"+command)),*map(str,args)],stdin=subprocess.DEVNULL,
-                      stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,timeout=timeout)
-        except (OSError,subprocess.TimeoutExpired):raise ManagerError(MEGA_ERROR)
-        if p.returncode!=0:raise ManagerError(MEGA_ERROR)
-        try:return p.stdout.decode("utf-8",errors="strict")
-        except UnicodeError:raise ManagerError(MEGA_ERROR)
+        # Never replay a mutation with an uncertain result. Read-only requests
+        # may reconnect once using MEGAcmd's normal automatic server startup.
+        readonly=command in ("whoami","df","ls","transfers")
+        for attempt in range(2 if readonly else 1):
+            try:
+                argv=[str(self.directory/("mega-"+command)),*map(str,args)]
+                if command in ("put","get") and timeout>60:
+                    # Keep a long deadline for slow, healthy transfers but test
+                    # the local daemon periodically. Only the CLI child is stopped
+                    # on failed health checks; the remote result stays uncertain.
+                    deadline=time.monotonic()+timeout
+                    with subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env) as child:
+                        try:
+                            while True:
+                                remaining=deadline-time.monotonic()
+                                if remaining<=0:raise MegaUnavailable(MEGA_OFFLINE)
+                                try:
+                                    out,err=child.communicate(timeout=min(45,remaining));break
+                                except subprocess.TimeoutExpired:
+                                    self.call("whoami",timeout=10)
+                            p=subprocess.CompletedProcess(argv,child.returncode,out,err)
+                        except BaseException:
+                            if child.poll() is None:child.kill()
+                            child.communicate()
+                            raise
+                else:
+                    p=subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,timeout=timeout)
+                combined=(p.stdout+p.stderr).lower()
+                if b"server seems irresponsive" in combined or b"server seems unresponsive" in combined or b"cannot connect to server" in combined:
+                    raise MegaUnavailable(MEGA_OFFLINE)
+                if p.returncode!=0:raise ManagerError(MEGA_ERROR)
+                return p.stdout.decode("utf-8",errors="strict")
+            except (subprocess.TimeoutExpired,MegaUnavailable):
+                if readonly and attempt==0:time.sleep(1);continue
+                raise MegaUnavailable(MEGA_OFFLINE)
+            except (OSError,UnicodeError):raise ManagerError(MEGA_ERROR)
+    def restart(self):
+        # Explicit user action only; this is a shared daemon. Verify the same
+        # user's process and the exact installed executable before signalling.
+        if sys.platform!="darwin":raise ManagerError(MEGA_OFFLINE)
+        import ctypes,signal
+        expected=(self.directory/"mega-cmd").resolve()
+        if not expected.is_file():raise ManagerError(MEGA_OFFLINE)
+        lib=ctypes.CDLL("/usr/lib/libproc.dylib")
+        lib.proc_pidpath.argtypes=[ctypes.c_int,ctypes.c_void_p,ctypes.c_uint32];lib.proc_pidpath.restype=ctypes.c_int
+        def matching(pid):
+            if pid<=1:return False
+            buf=ctypes.create_string_buffer(4096)
+            if lib.proc_pidpath(pid,buf,len(buf))<=0:return False
+            try:return Path(os.fsdecode(buf.value)).resolve()==expected
+            except OSError:return False
+        def same_user(pid):
+            result=subprocess.run(["/bin/ps","-p",str(pid),"-o","uid="],capture_output=True,text=True,timeout=5)
+            return result.returncode==0 and result.stdout.strip()==str(os.getuid())
+        rows=subprocess.run(["/bin/ps","-ax","-o","pid=,uid="],capture_output=True,text=True,timeout=10,check=True).stdout.splitlines()
+        pids=[]
+        for row in rows:
+            fields=row.split()
+            if len(fields)==2 and fields[1]==str(os.getuid()) and fields[0].isdigit() and matching(int(fields[0])):pids.append(int(fields[0]))
+        for pid in pids:
+            if same_user(pid) and matching(pid):
+                try:os.kill(pid,signal.SIGTERM)
+                except ProcessLookupError:pass
+        deadline=time.monotonic()+8
+        while time.monotonic()<deadline and any(matching(pid) for pid in pids):time.sleep(.2)
+        for pid in pids:
+            if same_user(pid) and matching(pid):
+                try:os.kill(pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+        time.sleep(1)
+        # The next official CLI call launches the daemon and validates account.
+        return self.account()
     def account(self):
         text=self.call("whoami")
         m=re.search(r"(?m)^\s*Account e-mail:\s*([^\s@]+@[^\s@]+)\s*$",text)
         if not m:raise ManagerError(MEGA_MISSING)
         return hashlib.sha256(m.group(1).lower().encode()).hexdigest()
     def quota(self):return mega_quota(self.call("df"))
+    def idle(self):
+        # Do not reconcile while an earlier timed-out daemon transfer can
+        # still be changing the remote folder. An unfamiliar report is busy.
+        return self.call("transfers").strip().lower() in ("", "no active transfers", "no active transfers.", "no transfers", "no transfers.")
     def listing(self,path):return mega_parse_listing(self.call("ls","-l","--show-handles","--time-format=%Y%m%d%H%M%S",path))
     def mkdir(self,path):self.call("mkdir",path)
     def put(self,paths,handle):
@@ -2701,7 +3149,7 @@ def mega_local_files(root,b,previous):
     result={}
     for info in b["files"].values():
         if not info:continue
-        path=folder/info["name"];name=mega_component(path.name)
+        path=folder/info["name"];name=mega_cloud_name(path.name)
         if name in result or path.is_symlink():raise ManagerError(MEGA_CONFLICT)
         st=path.stat()
         if not stat.S_ISREG(st.st_mode) or st.st_size<=0 or st.st_size!=info["size"] or st.st_mtime_ns!=info["modified"]:
@@ -2710,6 +3158,7 @@ def mega_local_files(root,b,previous):
         digest=old.get("sha") if old.get("stamp")==stamp else hash_file(path).hex()
         if mega_stamp(path.stat())!=stamp or path.is_symlink():raise ManagerError("MEGA: исходный файл изменился. Повторная проверка позже.")
         result[name]={"size":st.st_size,"sha":digest,"stamp":stamp,"local":str(path)}
+        if name!=unicodedata.normalize("NFC",path.name):result[name]["originalName"]=unicodedata.normalize("NFC",path.name)
     if not result:raise ManagerError(MEGA_CONFLICT)
     return result
 
@@ -2788,7 +3237,7 @@ def mega_sync_one(db,tree,root,b,record,quota,audit=False):
                 for n,f in local.items():
                     e=children[n]
                     if e["dir"] or e["size"]!=f["size"]:raise ManagerError(MEGA_ERROR)
-                    result[n]={"sha":f["sha"],"stamp":f["stamp"],"size":f["size"],"handle":e["handle"]}
+                    result[n]=mega_record_file(f,e["handle"])
             else:
                 staged={}
                 if uploads:
@@ -2809,21 +3258,52 @@ def mega_sync_one(db,tree,root,b,record,quota,audit=False):
                 for n,src in matches.items():
                     e=old[src]
                     if n!=src:tree.move(e["handle"],handle,src,parts+(n,))
-                    result[n]={"sha":local[n]["sha"],"stamp":local[n]["stamp"],"size":local[n]["size"],"handle":e["handle"]}
+                    result[n]=mega_record_file(local[n],e["handle"])
                 for n in uploads:
                     e=staged[n];tree.move(e["handle"],stage,n,parts+(n,))
-                    result[n]={"sha":local[n]["sha"],"stamp":local[n]["stamp"],"size":local[n]["size"],"handle":e["handle"]}
+                    result[n]=mega_record_file(local[n],e["handle"])
             mega_remote_check(tree,parts,handle,result)
             mega_book_save(db,key,rel,handle,result,"done")
             quota["free"]=max(0,quota["free"]-need)
             return True
-        except Exception:
+        except Exception as exc:
             # Preserve the last known record plus all copies in the cloud.
             # Do not retry a possibly committed put or move.
             with db:db.execute("UPDATE mega_books SET state='blocked',error=? WHERE book_key=?",(MEGA_REVIEW,key))
+            if isinstance(exc,MegaUnavailable):raise
             raise ManagerError(MEGA_REVIEW)
 
-def mega_run(db,progress=None,cli=None,audit=False):
+def mega_recover_one(db,tree,root,b,record):
+    # Reconcile only the known managed folder, never adopt an unknown handle.
+    # A lost reply may have committed all/some files. Download and hash every
+    # remote entry before accepting it; unknown/different files stay blocked.
+    key=mega_book_key(b);rel=b["path"];handle=record["handle"]
+    if not MEGA_HANDLE.fullmatch(handle) or record["path"]!=rel or record["archive"]:raise ManagerError(MEGA_REVIEW)
+    if not tree.cli.idle():raise ManagerError(MEGA_REVIEW)
+    old=json.loads(record["files"]);local=mega_local_files(root,b,old)
+    parts=("Library",)+mega_parts(rel);tree.check_root()
+    entry=tree.cli.listing(tree.directory(parts[:-1])).get(parts[-1])
+    if not entry or not entry["dir"] or entry["handle"]!=handle:raise ManagerError(MEGA_REVIEW)
+    children=tree.cli.listing(handle)
+    if any(n not in local or e["dir"] or e["size"]!=local[n]["size"] for n,e in children.items()):raise ManagerError(MEGA_REVIEW)
+    verified={}
+    if children:
+        with tempfile.TemporaryDirectory(prefix="bwm-mega-check-",dir=str(mega_data_dir(db))) as tmp:
+            tree.cli.get(handle,tmp)
+            folders=list(Path(tmp).iterdir())
+            if len(folders)!=1 or folders[0].is_symlink() or not folders[0].is_dir():raise ManagerError(MEGA_REVIEW)
+            actual={mega_component(p.name):p for p in folders[0].iterdir()}
+            if set(actual)!=set(children) or len(actual)!=len(list(folders[0].iterdir())):raise ManagerError(MEGA_REVIEW)
+            for n,p in actual.items():
+                if p.is_symlink() or not p.is_file() or p.stat().st_size!=local[n]["size"] or hash_file(p).hex()!=local[n]["sha"]:raise ManagerError(MEGA_REVIEW)
+                if mega_stamp(Path(local[n]["local"]).stat())!=local[n]["stamp"]:raise ManagerError(MEGA_REVIEW)
+                verified[n]=mega_record_file(local[n],children[n]["handle"])
+    if not tree.cli.idle():raise ManagerError(MEGA_REVIEW)
+    mega_root_check(db,tree.config);tree.check_root();mega_remote_check(tree,parts,handle,verified)
+    mega_book_save(db,key,rel,handle,verified,"done" if set(verified)==set(local) else "error", "" if set(verified)==set(local) else MEGA_REVIEW)
+    return dict(db.execute("SELECT * FROM mega_books WHERE book_key=?",(key,)).fetchone())
+
+def mega_run(db,progress=None,cli=None,audit=False,retry=False):
     with mega_lock(db):
         cfg=mega_config(db)
         if not cfg or get_setting(db,"mega_enabled")!="1":return mega_status(db)
@@ -2834,9 +3314,21 @@ def mega_run(db,progress=None,cli=None,audit=False):
         records={r["book_key"]:dict(r) for r in db.execute("SELECT * FROM mega_books")}
         books=catalog["books"];keys={mega_book_key(b) for b in books}
         if len(keys)!=len(books):raise ManagerError(MEGA_CONFLICT)
-        ready_books=[b for b in books if b["ready"]]
-        total=len(ready_books);processed=uploaded=errors=0
-        mega_save(db,"mega_summary",{"readyCount":total,"processed":0,"pending":total,"runError":""})
+        # Prevent two different local folders from sharing an encoded cloud path.
+        seen={}
+        for b in books:
+            raw=tuple(unicodedata.normalize("NFC",x) for x in PurePosixPath(b["path"]).parts)
+            if len(raw)!=3:continue
+            mapped=mega_parts(b["path"])
+            for depth in (1,2,3):
+                old=seen.setdefault(mapped[:depth],raw[:depth])
+                if old!=raw[:depth]:raise ManagerError(MEGA_CONFLICT)
+        all_ready=[b for b in books if b["ready"]];ready_count=len(all_ready)
+        ready_books=[b for b in all_ready if not retry or records.get(mega_book_key(b),{}).get("state") in ("blocked","inflight","error")]
+        total=len(ready_books);processed=uploaded=errors=0;run_error="";last_quota=time.monotonic()
+        def save_progress():
+            mega_save(db,"mega_summary",{"readyCount":ready_count,"processed":processed,"runTotal":total,"pending":total-processed,"runError":run_error,"retry":retry,"audit":audit})
+        save_progress()
         parent_pid=os.getppid()
         def running():
             return get_setting(db,"mega_enabled")=="1" and os.getppid()==parent_pid and get_setting(db,"root")==str(root)
@@ -2844,6 +3336,8 @@ def mega_run(db,progress=None,cli=None,audit=False):
             if not running():break
             key=mega_book_key(b);record=records.get(key);mega_root_check(db,cfg)
             try:
+                if retry and record and record["state"] in ("blocked","inflight"):
+                    record=mega_recover_one(db,tree,root,b,record)
                 if record and record["state"] in ("blocked","inflight"):
                     errors+=1
                 elif record and record["state"]=="archived":
@@ -2853,20 +3347,25 @@ def mega_run(db,progress=None,cli=None,audit=False):
                     if mega_sync_one(db,tree,root,b,record,quota,audit):uploaded+=1
             except (OSError,ManagerError) as exc:
                 errors+=1
-                if str(exc)==MEGA_QUOTA:
-                    mega_save(db,"mega_summary",{"readyCount":total,"processed":processed,"pending":total-processed,"runError":MEGA_QUOTA})
-                    break
+                if str(exc)==MEGA_QUOTA or isinstance(exc,MegaUnavailable):
+                    run_error=str(exc);save_progress();break
                 current=db.execute("SELECT state FROM mega_books WHERE book_key=?",(key,)).fetchone()
                 if not current or current["state"] not in ("blocked","inflight"):
                     old=json.loads(record["files"]) if record else {}
                     mega_book_save(db,key,record["path"] if record else b["path"],record["handle"] if record else "",old,"error",str(exc) if isinstance(exc,ManagerError) else MEGA_ERROR)
             processed+=1
-            if progress:progress(dict(type="mega",processed=processed,total=total,uploaded=uploaded,errors=errors,book=b["title"]))
-            mega_save(db,"mega_summary",{"readyCount":total,"processed":processed,"pending":total-processed,"runError":""})
+            save_progress()
+            if time.monotonic()-last_quota>=30:
+                try:quota=cli.quota();mega_save(db,"mega_quota",quota);last_quota=time.monotonic()
+                except MegaUnavailable as exc:run_error=str(exc);save_progress();break
+                except ManagerError:pass
+            if progress:
+                counts=db.execute("SELECT count(*),coalesce(sum(CASE WHEN state='done' THEN 1 ELSE 0 END),0) FROM mega_books WHERE state IN ('done','blocked','inflight','error')").fetchone()
+                progress(dict(type="mega",processed=processed,total=total,uploaded=uploaded,errors=counts[0]-counts[1],confirmed=counts[1],quota=quota,book=b["title"]))
         # Missing books are archived only after two healthy scans at least 120s apart.
         # A missing mount, empty catalog, or mass disappearance never triggers moves.
         absent=[r for k,r in records.items() if k not in keys and r["state"]=="done"]
-        if running() and processed==total and books and len(absent)<=max(3,min(20,len(records)//10)):
+        if not retry and not run_error and running() and processed==total and books and len(absent)<=max(3,min(20,len(records)//10)):
             for r in absent:
                 if not running():break
                 mega_root_check(db,cfg);key=r["book_key"];oldparts=mega_parts(r["path"])
@@ -2892,9 +3391,10 @@ def mega_run(db,progress=None,cli=None,audit=False):
         # Reset absence observations whenever the original identity is present.
         with db:
             db.executemany("UPDATE mega_books SET missing=0 WHERE book_key=?",[(k,) for k in keys])
-            put_setting(db,"mega_last",now())
-        try:mega_save(db,"mega_quota",cli.quota())
-        except ManagerError:pass
+            if not run_error and processed==total:put_setting(db,"mega_last",now())
+        if not run_error:
+            try:mega_save(db,"mega_quota",cli.quota())
+            except ManagerError:pass
         return mega_status(db)
 
 def mega_restore(db,key,cli=None):
@@ -2923,6 +3423,14 @@ def mega_restore(db,key,cli=None):
             for n,f in files.items():
                 p=actual[n]
                 if p.is_symlink() or not p.is_file() or p.stat().st_size!=f["size"] or hash_file(p).hex()!=f["sha"]:raise ManagerError(MEGA_ERROR)
+            # Restore the original local names only after byte verification.
+            originals={n:mega_original_name(n,f) for n,f in files.items()}
+            if len(set(originals.values()))!=len(originals):raise ManagerError(MEGA_CONFLICT)
+            for n,original in originals.items():
+                if n!=original:
+                    dest=folder/original
+                    if os.path.lexists(str(dest)):raise ManagerError(MEGA_CONFLICT)
+                    actual[n].rename(dest)
             mega_root_check(db,cfg);locate(root,r["path"],exists=False)
             if os.path.lexists(str(target)):raise ManagerError(MEGA_CONFLICT)
             if sys.platform=="darwin":rename_exclusive(folder,target)
@@ -2951,8 +3459,17 @@ def dispatch(db,a):
     if action=="mega_pause":
         with db:put_setting(db,"mega_enabled","0")
         return mega_status(db)
+    if action=="mega_restart":
+        with mega_lock(db):
+            cfg=mega_config(db)
+            if not cfg:raise ManagerError(MEGA_MISSING)
+            mega_root_check(db,cfg);cli=MegaCLI()
+            if cli.restart()!=cfg["account"]:raise ManagerError(MEGA_ACCOUNT)
+            MegaTree(cli,cfg);mega_save(db,"mega_quota",cli.quota())
+            summary=json.loads(get_setting(db,"mega_summary","{}"));summary["runError"]="";mega_save(db,"mega_summary",summary)
+            return mega_status(db)
     if action=="mega_run":
-        try:return mega_run(db,sync_progress if a.get("emitProgress") else None,audit=bool(a.get("audit")))
+        try:return mega_run(db,sync_progress if a.get("emitProgress") else None,audit=bool(a.get("audit")),retry=bool(a.get("retry")))
         except (OSError,ManagerError) as exc:
             summary=json.loads(get_setting(db,"mega_summary","{}"))
             summary["runError"]=str(exc) if isinstance(exc,ManagerError) else MEGA_ERROR
@@ -2982,6 +3499,9 @@ def dispatch(db,a):
     if action=="sync_connect":return sync_connect(db,a)
     if action=="set_root": return {"root":set_root(db,a["source"])}
     if action=="scan": return scan(db)
+    if action=="pdf_text_check":return pdf_text_check_run(db,a.get("path"))
+    if action=="epub_branding_get":return branding_settings(db)
+    if action=="epub_branding_save":return save_branding(db,a.get("branding"))
     if action in ("author_merge_plan","author_merge"):return author_merge(db,a,action=="author_merge")
     if action=="settings": return {"adminUrl":get_setting(db,"admin_url"),"name":get_setting(db,"site_name"),"url":get_setting(db,"sync_url"),"view":get_setting(db,"sync_view","published_books"),"hasKey":bool(get_setting(db,"sync_key")),"synced":get_setting(db,"last_sync")}
     if action=="sync_config": sync_config(db,a);return {}
@@ -3105,7 +3625,8 @@ def dispatch(db,a):
         return {"changed":done}
     if action=="trash_prepare":return {"trashPath":str(folder)}
     if action=="embed_cover":
-        embed_cover_backup(folder,selected_file(folder,"epub"),selected_file(folder,"jpg"));journal(db,"cover",a["path"]);return {}
+        site=site_credit_settings(db,b["languageCode"])
+        embed_cover_backup(folder,selected_file(folder,"epub"),selected_file(folder,"jpg"),site=site);journal(db,"cover",a["path"]);return {}
     if action=="priority":
         v=a.get("priority")
         if v not in ("high","normal","low"): raise ManagerError("Некорректный приоритет.")

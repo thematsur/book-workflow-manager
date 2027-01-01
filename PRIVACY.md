@@ -1,6 +1,6 @@
 # Privacy — Book Workflow Manager
 
-Last updated: 2027-01-01. Describes version 1.6.1 and the documented local workflow.
+Last updated: 2027-01-01. Describes version 1.6.2 and the documented local workflow.
 
 The program indexes books and metadata in the selected local folders; local preferences and catalog data are stored separately in its application support directory, including a SQLite database. File paths, author/title information, publication status, and connection configuration may be retained locally. The app can move, rename, convert, export or replace files as directed by the user. Keep independent backups of your collections.
 
@@ -14,3 +14,5 @@ For a privacy question, open a [GitHub issue](https://github.com/thematsur/book-
 
 ## Optional MEGA backup
 When you explicitly enable MEGA backup, recognized files from completed books, their file names and language/category/book folder names are copied to a private dedicated folder in the MEGA account signed into official MEGA CMD. The app uses that separate tool's authenticated session; it does not request or store your MEGA password or session token. Local backup state retains an account identifier hash, cloud folder and file handles, file hashes, sizes and local paths. It may retain a temporary snapshot of changed files while transferring. Previous versions and deleted books stay in the cloud archive unless you independently remove them in MEGA. Pausing stops new work after the current book; it does not erase previously uploaded copies. MEGA's own terms and privacy policy apply. Use only accounts and materials you are authorized to back up.
+
+PDF text-layer checks (unreleased) use local macOS PDFKit. Only status, page counts, file path and revision stamp are stored in the local catalog. Extracted PDF text is not retained or transmitted. The optional EPUB branding contains only user-configured text and/or an optional public HTTPS link; it does not require website integration or contain account credentials or tracking code. Settings are stored locally, and saving them does not modify existing EPUBs.

@@ -4,11 +4,11 @@
   <p><strong>Your books. Your folders. One organized workflow.</strong></p>
   <p>A free, open-source, local-first macOS book library manager for organizing PDF, DOCX and EPUB collections, preparing book files and tracking publication.</p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.6.1-28634e" alt="Version 1.6.1">
+    <img src="https://img.shields.io/badge/version-1.6.2-28634e" alt="Version 1.6.2">
     <img src="https://img.shields.io/badge/macOS-Intel%20%26%20Apple%20silicon-222222" alt="macOS Intel and Apple silicon">
     <img src="https://img.shields.io/badge/license-MIT-28634e" alt="MIT license">
   </p>
-  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip">Download version 1.6.1</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
+  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip">Download version 1.6.2</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
 </div>
 
 ## What it does
@@ -85,7 +85,7 @@ cd book-workflow-manager
 bash Install.command
 ```
 
-The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The current release is **1.6.1**. Download the source archive or update from the application menu.
+The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The current release is **1.6.2**. Download the source archive or update from the application menu.
 
 ### First use
 
@@ -125,12 +125,20 @@ For publication, your site needs compatible API routes and response formats for 
 - Online access is optional. The website login session is held only until the app exits. Publication sends selected metadata and files to the configured website.
 - Review author matches and possible duplicate publications before accepting them. File validation is structural, not a guarantee of complete file integrity.
 
+## PDF text-layer checks and optional EPUB branding (since 1.6.2)
+
+PDF text-layer checks run locally in the background using macOS PDFKit. The catalog reports whether meaningful text can be extracted (at least one page with 20 extractable Unicode letters) and shows the qualifying-page count. Missing text, restricted extraction and failed checks are reported under **Requires check → PDF text issues**. A readable PDF may contain blank or illustrated pages; these do not trigger a warning on their own. Each file revision is checked once and rechecked when it changes. This heuristic is for search/indexing suitability, not OCR, a guarantee of full-page coverage, or a guarantee that the website's extractor will produce identical results. The PDF is not modified and existing readiness criteria are unchanged.
+
+Under **Settings → EPUB branding**, anyone can opt in to a custom text and/or public HTTPS link, without connecting a website. Choose a separate page after the cover, after a recognized standalone title page (otherwise after the cover), after a numbered text section, at the end of the book, or a small paragraph at the end of each text section. Reflowable EPUBs have no stable screen-page numbering, so a footer on every physical screen page cannot be guaranteed. The default is disabled; no library name or website is built into the public app. Saving settings does not rewrite existing books, and absence of branding is never a catalog error. Branding is inserted only as part of a future explicitly initiated cover embedding or replacement. Repeating it updates the application's own branding rather than appending duplicates. The original EPUB is kept as a hidden backup; ambiguous, signed, encrypted, fixed-layout, or other unsafe structures remain unchanged when the combined operation cannot be performed safely. Only add branding to content you have permission to distribute.
+
 ## Optional MEGA cloud backup (since 1.6.0)
 
 1. Install [official MEGA CMD](https://mega.nz/cmd) for your macOS version.
 2. Open its interactive console and run `login email@example.com`. Enter your password and MFA, if requested, **only in MEGA CMD**.
 3. In Book Workflow Manager choose **Settings → MEGA backup → Connect MEGA**. This explicitly enables automatic copying of completed books to a new private `Book Workflow Manager-…` folder; no password or session token is stored by this app.
 4. The sidebar shows free quota; open the panel for used/total quota, confirmed books, progress, errors, pause, verification and restore.
+
+**Recovering MEGA errors:** Close any open Word documents, then choose **Repair MEGA errors** to retry only failed books. Previously interrupted transfers with known folder handles are verified by downloading and hashing their existing files; unmatched or uncertain copies are not overwritten. If MEGA CMD is unresponsive, the app stops that pass and reconnects automatically when possible. The restart button in an interrupted state requires confirmation because it may interrupt other MEGA CMD transfers. Unsupported symbols and edge whitespace are escaped in cloud-only names (prefix `~BWM~`); local and website names are unchanged. The catalog stores original file names for restores; keep its backup as well, especially for unusually long escaped names.
 
 The backup follows the local language/category/book hierarchy. It copies recognized book files (including optional configured formats), not hidden/temporary files, Kindle Create working folders or OPF metadata. Only books meeting your configured 100% readiness rule are copied. It runs in the background while the app is open and rechecks approximately every two minutes when idle. Changed files upload separately; folder/file renames reuse existing cloud files where possible. Previous versions and individually deleted books are retained in separate archives without automatic permanent deletion; they count toward your quota. A missing drive, changed account/root, ambiguous name, mass disappearance or unconfirmed transfer blocks unsafe operations. Keep the managed cloud directory private and do not edit it during backups. Restore a missing book from the panel; existing local folders are never overwritten. If your Mac or catalog database is lost, download the private Library and archive folders directly from MEGA. This is an optional one-way backup, not a bidirectional file sync. A real MEGA account and compatible MEGA CMD installation are required; native macOS/real account verification must be done after installation.
 

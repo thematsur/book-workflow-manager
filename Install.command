@@ -14,7 +14,7 @@ trap 'code=$?; if [[ $code != 0 ]]; then echo "Установка не заве�
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "Этот установщик предназначен для macOS."; exit 1
 fi
-echo "Book Workflow Manager 1.6.1 — установка"
+echo "Book Workflow Manager 1.6.2 — установка"
 if ! /usr/bin/xcode-select -p >/dev/null 2>&1 || ! /usr/bin/xcrun --find swiftc >/dev/null 2>&1; then
   echo "Для одноразовой сборки нужны бесплатные Apple Command Line Tools."
   echo "Установите их в системном окне, затем повторно запустите Install.command."
@@ -87,8 +87,8 @@ echo "Сборка приложения для $ARCH..."
 /usr/bin/plutil -lint "$APP/Contents/Info.plist"
 /usr/bin/codesign --force --sign - "$APP"
 /usr/bin/codesign --verify --strict "$APP"
-echo "Проверка создания мокапа..."
-BWM_PDF_VALIDATOR="$APP/Contents/MacOS/BookWorkflowManager" BWM_TEST_NATIVE_MOCKUP=1 "$PYTHON" -B "$TEST/test_manager.py" TestManager.test_native_mockup_render
+echo "Проверка создания мокапа и текстового слоя PDF..."
+BWM_PDF_VALIDATOR="$APP/Contents/MacOS/BookWorkflowManager" BWM_TEST_NATIVE_MOCKUP=1 "$PYTHON" -B "$TEST/test_manager.py" TestManager.test_native_mockup_render TestManager.test_native_pdf_text_counts
 mkdir -p "$HOME/Applications"
 if [[ -e "$DEST" ]]; then mv "$DEST" "$BUILD/previous.app"; fi
 if ! mv "$APP" "$DEST"; then

@@ -62,15 +62,21 @@ def make_cfb(path,names=("WordDocument","1Table"),theme=False):
     if theme:
         with zipfile.ZipFile(path,"a") as z:z.writestr("theme/theme.xml","<theme/>")
 
-def make_pdf(path):
-    stream=b"BT /F1 18 Tf 50 750 Td (Test book) Tj ET"
-    objs=[b"<< /Type /Catalog /Pages 2 0 R >>",b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",b"<< /Length "+str(len(stream)).encode()+b" >>\nstream\n"+stream+b"\nendstream"]
+def make_pdf(path,streams=None):
+    streams=streams if streams is not None else [b"BT /F1 18 Tf 50 750 Td (Test book) Tj ET"]
+    kids=" ".join(str(4+2*i)+" 0 R" for i in range(len(streams)))
+    objs=[b"<< /Type /Catalog /Pages 2 0 R >>",f"<< /Type /Pages /Kids [{kids}] /Count {len(streams)} >>".encode(),b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    for i,stream in enumerate(streams):
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {5+2*i} 0 R >>".encode())
+        objs.append(b"<< /Length "+str(len(stream)).encode()+b" >>\nstream\n"+stream+b"\nendstream")
     result=b"%PDF-1.4\n";offset=[0]
     for i,obj in enumerate(objs,1):
         offset.append(len(result));result+=str(i).encode()+b" 0 obj\n"+obj+b"\nendobj\n"
-    xref=len(result);result+=b"xref\n0 6\n0000000000 65535 f \n"
+    xref=len(result);count=len(objs)+1
+    result+=f"xref\n0 {count}\n0000000000 65535 f \n".encode()
     for v in offset[1:]:result+=("%010d 00000 n \n"%v).encode()
-    result+=b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n"+str(xref).encode()+b"\n%%EOF\n";path.write_bytes(result)
+    result+=b"trailer\n<< /Size "+str(count).encode()+b" /Root 1 0 R >>\nstartxref\n"+str(xref).encode()+b"\n%%EOF\n";path.write_bytes(result)
+
 def populate(folder,full=True):
     folder.mkdir(parents=True,exist_ok=True)
     name=folder.name
@@ -116,6 +122,7 @@ class FakeMega:
         self.nodes={"/":dict(handle="H:00000000",dir=True,size=0)}
         self.next=1;self.puts=[];self.account_id="account";self.limit=10**9;self.fail_put=False
     def account(self):return self.account_id
+    def idle(self):return True
     def quota(self):
         used=sum(v["size"] for v in self.nodes.values())
         return {"used":used,"total":self.limit,"free":max(0,self.limit-used)}
@@ -207,6 +214,74 @@ class TestManager(unittest.TestCase):
         self.assertEqual(result["errors"][0]["error"],m.MEGA_REVIEW)
         cli.fail_put=False;m.mega_run(self.db,cli=cli)
         self.assertEqual(len(cli.puts),1)
+    def test_mega_problem_names_preserve_local_and_restore(self):
+        cli=self.mega_test_ready()
+        folder=self.a.with_name("Is this a book?! - Müəllif\u00a0")
+        self.a.rename(folder)
+        for f in list(folder.iterdir()):
+            if f.is_file():f.rename(folder/(folder.name+f.suffix))
+        result=m.mega_run(self.db,cli=cli)
+        self.assertEqual(result["confirmed"],1,result)
+        self.assertFalse(result["errors"])
+        self.assertTrue(folder.exists())
+        remote=m.mega_cloud_name(folder.name)
+        self.assertIn("%3F",remote);self.assertIn("%C2%A0",remote)
+        self.assertTrue(any(k.endswith("/"+remote) for k in cli.nodes))
+        self.assertTrue(all("?" not in n for n in cli.puts[-1]))
+        originals={p.name:p.read_bytes() for p in folder.iterdir() if p.is_file() and p.suffix!=".opf"}
+        import shutil
+        shutil.rmtree(folder)
+        m.mega_restore(self.db,result["restore"][0]["key"],cli)
+        self.assertEqual({p.name:p.read_bytes() for p in folder.iterdir()},originals)
+        self.assertEqual(m.mega_run(self.db,cli=cli)["confirmed"],1)
+        self.assertEqual(len(cli.puts),1)
+    def test_mega_retry_verifies_committed_and_missing_files(self):
+        cli=self.mega_test_ready();cli.fail_put=True
+        m.mega_run(self.db,cli=cli)
+        cli.fail_put=False
+        with patch.object(cli,"idle",return_value=False):
+            pending=m.mega_run(self.db,cli=cli,retry=True)
+            self.assertEqual(pending["confirmed"],0);self.assertEqual(len(cli.puts),1)
+        first=m.mega_run(self.db,cli=cli,retry=True)
+        self.assertEqual(first["confirmed"],1,first);self.assertFalse(first["errors"]);self.assertEqual(len(cli.puts),1)
+        with self.db:self.db.execute("UPDATE mega_books SET state='blocked',error=?",(m.MEGA_REVIEW,))
+        name=self.a.name+".txt";remote=next(k for k in cli.nodes if k.endswith("/"+name))
+        del cli.nodes[remote]
+        retry=m.mega_run(self.db,cli=cli,retry=True)
+        self.assertEqual(retry["confirmed"],1,retry);self.assertFalse(retry["errors"])
+        self.assertEqual(cli.puts[-1],[name]);self.assertEqual(len(cli.puts),2)
+    def test_mega_retry_does_not_accept_remote_wrong_content(self):
+        cli=self.mega_test_ready();cli.fail_put=True;m.mega_run(self.db,cli=cli);cli.fail_put=False
+        remote=next(k for k in cli.nodes if k.endswith(".txt"))
+        cli.nodes[remote]["data"]=b"x"*cli.nodes[remote]["size"]
+        result=m.mega_run(self.db,cli=cli,retry=True)
+        self.assertEqual(result["confirmed"],0);self.assertEqual(len(result["errors"]),1);self.assertEqual(len(cli.puts),1)
+    def test_mega_locked_files_retry_and_preserve_verified_books(self):
+        cli=self.mega_test_ready();lock=self.a/"~$edit.docx";lock.write_text("lock")
+        result=m.mega_run(self.db,cli=cli);self.assertEqual(result["confirmed"],0);self.assertEqual(len(result["errors"]),1)
+        lock.unlink()
+        retry=m.mega_run(self.db,cli=cli,retry=True)
+        self.assertEqual(retry["confirmed"],1);self.assertFalse(retry["errors"]);self.assertEqual(retry["pending"],0)
+        self.assertEqual(m.mega_run(self.db,cli=cli,retry=True)["runTotal"],0)
+        self.assertEqual(len(cli.puts),1)
+    def test_mega_service_timeout_stops_batch_preserves_pending(self):
+        cli=self.mega_test_ready();put=cli.put
+        def hang(*args):
+            put(*args);raise m.MegaUnavailable(m.MEGA_OFFLINE)
+        cli.put=hang
+        result=m.mega_run(self.db,cli=cli)
+        self.assertEqual(result["runError"],m.MEGA_OFFLINE);self.assertEqual(result["pending"],1);self.assertFalse(result["lastSync"])
+        cli.put=put
+        self.assertEqual(m.mega_run(self.db,cli=cli,retry=True)["confirmed"],1);self.assertEqual(len(cli.puts),1)
+    def test_mega_cli_retries_read_only_not_uncertain_put(self):
+        cli=m.MegaCLI.__new__(m.MegaCLI);cli.directory=Path("/tmp")
+        failed=m.subprocess.CompletedProcess([],1,b"",b"Server seems irresponsive")
+        success=m.subprocess.CompletedProcess([],0,b"ok",b"")
+        with patch.object(m.subprocess,"run",side_effect=[failed,success]) as run,patch.object(m.time,"sleep"):
+            self.assertEqual(cli.call("ls","/"),"ok");self.assertEqual(run.call_count,2)
+        with patch.object(m.subprocess,"run",return_value=failed) as run:
+            with self.assertRaises(m.MegaUnavailable):cli.call("put","somefile","H:12345678")
+            self.assertEqual(run.call_count,1)
     def test_mega_missing_root_and_external_cloud_change(self):
         cli=self.mega_test_ready();m.mega_run(self.db,cli=cli)
         cloud=m.mega_status(self.db)["remote"]
@@ -420,6 +495,162 @@ class TestManager(unittest.TestCase):
         new_dir=self.root/"English"/"Literature"/"New - Author";populate(new_dir)
         m.embed_cover(new_dir/(new_dir.name+".epub"),new_dir/(new_dir.name+".jpg"))
         self.assertFalse(self.find(new_dir)["readyAtEstimated"])
+
+    def test_pdf_text_cache_warning_and_revision(self):
+        rel=str(self.a.relative_to(self.root));pdf=self.a/(self.a.name+".pdf")
+        self.assertEqual(self.find()["files"]["pdf"]["pdfTextCheck"]["status"],"pending")
+        with patch.object(m,"extract_pdf_text_counts",return_value={"status":"readable","pages":100,"textPages":5}) as check:
+            self.assertEqual(m.dispatch(self.db,{"action":"pdf_text_check","path":rel})["checked"],1)
+            b=self.find();self.assertEqual(b["files"]["pdf"]["pdfTextCheck"]["textPages"],5)
+            self.assertNotIn("pdf_text",[d["code"] for d in b["diagnostics"]])
+            self.assertEqual(b["files"]["pdf"]["pdfTextCheck"]["status"],"readable")
+            # The same revision is not read again by a normal background pass.
+            m.dispatch(self.db,{"action":"pdf_text_check"})
+            count=check.call_count
+            m.dispatch(self.db,{"action":"pdf_text_check"})
+            self.assertEqual(check.call_count,count)
+        make_pdf(pdf,[b"BT /F1 18 Tf 50 750 Td (Different text) Tj ET"])
+        self.assertEqual(self.find()["files"]["pdf"]["pdfTextCheck"]["status"],"pending")
+        with patch.object(m,"extract_pdf_text_counts",return_value={"status":"readable","pages":1,"textPages":1}):
+            m.dispatch(self.db,{"action":"pdf_text_check","path":rel})
+        self.assertNotIn("pdf_text",[d["code"] for d in self.find()["diagnostics"]])
+        self.assertEqual(m.classify_pdf_text({"status":"ok","pages":3,"textPages":0})["status"],"no_text")
+        self.assertEqual(m.classify_pdf_text({"status":"ok","pages":3,"textPages":3})["status"],"readable")
+        self.assertEqual(m.classify_pdf_text({"status":"ok","pages":3,"textPages":2})["status"],"readable")
+        with patch.object(m,"extract_pdf_text_counts",return_value={"status":"no_text","pages":1,"textPages":0}):
+            m.dispatch(self.db,{"action":"pdf_text_check","path":rel})
+        self.assertIn("pdf_text",[d["code"] for d in self.find()["diagnostics"]])
+        self.assertEqual(m.classify_pdf_text({"status":"restricted","pages":2,"textPages":0})["status"],"restricted")
+        with self.assertRaises(ValueError):m.classify_pdf_text({"status":"ok","pages":1,"textPages":2})
+
+    def test_pdf_text_checker_does_not_cache_changed_file(self):
+        rel=str(self.a.relative_to(self.root));pdf=self.a/(self.a.name+".pdf")
+        def changing(path):
+            path.write_bytes(path.read_bytes()+b"\n% edit")
+            return {"status":"readable","pages":1,"textPages":1}
+        with patch.object(m,"extract_pdf_text_counts",side_effect=changing):
+            self.assertEqual(m.dispatch(self.db,{"action":"pdf_text_check","path":rel})["checked"],0)
+        self.assertEqual(self.find()["files"]["pdf"]["pdfTextCheck"]["status"],"pending")
+
+    @unittest.skipUnless(os.environ.get("BWM_TEST_NATIVE_MOCKUP")=="1","Native macOS PDFKit test")
+    def test_native_pdf_text_counts(self):
+        pdf=self.a/(self.a.name+".pdf")
+        stream=b"BT /F1 18 Tf 50 750 Td (Readable test paragraph) Tj ET"
+        for streams,status,count in [([stream],"readable",1),([b""],"no_text",0),([stream,b""],"readable",1)]:
+            make_pdf(pdf,streams)
+            result=m.extract_pdf_text_counts(pdf)
+            self.assertEqual(result,{"status":status,"pages":len(streams),"textPages":count})
+
+    def test_epub_branding_after_cover_and_no_duplicate(self):
+        epub=self.a/(self.a.name+".epub");jpg=self.a/(self.a.name+".jpg")
+        site={**m.validate_branding({"enabled":True,"text":"Library & Books","url":"https://www.example.org","placement":"after_cover"}),"language":"az"}
+        for version in ("2.0","3.0"):
+            for cover in (False,True):
+                make_epub(epub,cover=cover,version=version)
+                original=epub.read_bytes()
+                m.embed_cover(epub,jpg if not cover else None,site)
+                for _ in range(2):m.embed_cover(epub,jpg,site)
+                with zipfile.ZipFile(epub) as z:
+                    opf,package,meta,manifest,spine=m.epub_package(z)
+                    ids=[x.get("idref") for x in spine]
+                    self.assertTrue(ids[0].startswith("bwm-cover-page"));self.assertEqual(ids[1:],["bwm-site-credit","text"])
+                    self.assertEqual(z.namelist().count("OEBPS/bwm-site-credit.xhtml"),1)
+                    self.assertEqual(z.read("OEBPS/chapter.xhtml"),CHAPTER)
+                    root=m.ET.fromstring(z.read("OEBPS/bwm-site-credit.xhtml"))
+                    self.assertIn("Library & Books","".join(root.itertext()))
+                    self.assertIn("https://www.example.org",[a.get("href") for a in root.iter() if a.tag.endswith("}a")])
+                self.assertNotEqual(epub.read_bytes(),original)
+
+    def test_epub_branding_placements_and_idempotence(self):
+        epub=self.a/(self.a.name+".epub");jpg=self.a/(self.a.name+".jpg")
+        make_epub(epub)
+        # Multiple text sections; no changes to the reading content itself.
+        with zipfile.ZipFile(epub) as z:entries=[(i,z.read(i)) for i in z.infolist()]
+        with zipfile.ZipFile(epub,"w") as z:
+            for i,raw in entries:
+                if i.filename=="OEBPS/content.opf":
+                    raw=raw.replace(b"</manifest>",b'<item id="text2" href="chapter2.xhtml" media-type="application/xhtml+xml"/></manifest>').replace(b"</spine>",b'<itemref idref="text2"/></spine>')
+                z.writestr(i,raw)
+            z.writestr("OEBPS/chapter2.xhtml",CHAPTER)
+        settings={"enabled":True,"text":"A & B <text>","url":"https://example.org/our-library?q=a&b=2","placement":"every_section","section":1}
+        site={**m.validate_branding(settings),"language":"en"}
+        m.embed_cover(epub,jpg,site);m.embed_cover(epub,jpg,site)
+        with zipfile.ZipFile(epub) as z:
+            for path in ("OEBPS/chapter.xhtml","OEBPS/chapter2.xhtml"):
+                raw=z.read(path);self.assertEqual(raw.count(m.BRAND_START.encode()),1)
+                self.assertEqual(m.edit_credit_footer(raw),CHAPTER)
+                self.assertIn(b"A &amp; B &lt;text&gt;",raw)
+            _,_,_,_,spine=m.epub_package(z);self.assertEqual(len(spine),3)
+            self.assertNotIn(m.BRAND_START.encode(),z.read("OEBPS/bwm-cover.xhtml"))
+        for placement,index in (("after_section",2),("end",3),("after_cover",1),("every_section",None)):
+            m.embed_cover(epub,jpg,{**site,"placement":placement})
+            with zipfile.ZipFile(epub) as z:
+                _,_,_,_,spine=m.epub_package(z)
+                ids=[r.get("idref") for r in spine]
+                if index is not None:
+                    self.assertEqual(ids[index],"bwm-site-credit")
+                    self.assertEqual(z.read("OEBPS/chapter.xhtml"),CHAPTER)
+                else:
+                    self.assertNotIn("bwm-site-credit",ids)
+                    self.assertEqual(z.read("OEBPS/chapter.xhtml").count(m.BRAND_START.encode()),1)
+        before=epub.read_bytes()
+        with self.assertRaises(m.ManagerError):m.embed_cover(epub,jpg,{**site,"placement":"after_section","section":4})
+        self.assertEqual(epub.read_bytes(),before)
+
+    def test_epub_branding_after_title_and_missing_title_fallback(self):
+        epub=self.a/(self.a.name+".epub");jpg=self.a/(self.a.name+".jpg")
+        site={**m.validate_branding({"enabled":True,"text":"My Library","placement":"after_title"}),"language":"en"}
+        # No independently identifiable title page: safe and deterministic fallback.
+        make_epub(epub)
+        m.embed_cover(epub,jpg,site)
+        with zipfile.ZipFile(epub) as z:
+            _,_,_,_,spine=m.epub_package(z)
+            self.assertEqual([r.get("idref") for r in spine][1:],["bwm-site-credit","text"])
+        for version,marked in (("2.0",False),("3.0",True),("3.0",False)):
+            make_epub(epub,version=version)
+            with zipfile.ZipFile(epub) as z:entries=[(i,z.read(i)) for i in z.infolist()]
+            title=b'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Title</title></head><body'+(b' epub:type="titlepage"' if marked else b'')+b'><h1>Test book</h1><p>Test author</p></body></html>'
+            with zipfile.ZipFile(epub,"w") as z:
+                for i,raw in entries:
+                    if i.filename=="OEBPS/content.opf":
+                        raw=raw.replace(b"</manifest>",b'<item id="t" href="front.xhtml" media-type="application/xhtml+xml"/></manifest>').replace(b"<spine>",b'<spine><itemref idref="t"/>')
+                        if version.startswith("2"):
+                            raw=raw.replace(b"</package>",b'<guide><reference type="title-page" href="front.xhtml" title="Title"/></guide></package>')
+                    z.writestr(i,raw)
+                z.writestr("OEBPS/front.xhtml",title)
+            m.embed_cover(epub,jpg,site);m.embed_cover(epub,jpg,site)
+            with zipfile.ZipFile(epub) as z:
+                _,_,_,_,spine=m.epub_package(z)
+                self.assertEqual([r.get("idref") for r in spine][1:],["t","bwm-site-credit","text"])
+                self.assertEqual(z.read("OEBPS/front.xhtml"),title)
+                self.assertEqual(z.read("OEBPS/chapter.xhtml"),CHAPTER)
+                self.assertEqual(z.namelist().count("OEBPS/bwm-site-credit.xhtml"),1)
+
+    def test_epub_branding_is_opt_in_independent_and_no_retroactive_changes(self):
+        epub=self.a/(self.a.name+".epub");jpg=self.a/(self.a.name+".jpg")
+        rel=str(self.a.relative_to(self.root))
+        m.site_config(self.db,{"url":"https://www.islamiclibrary.net","name":"Islamic Library"})
+        self.assertFalse(m.dispatch(self.db,{"action":"epub_branding_get"})["enabled"])
+        m.dispatch(self.db,{"action":"embed_cover","path":rel})
+        with zipfile.ZipFile(epub) as z:self.assertFalse(any("site-credit" in n for n in z.namelist()))
+        before=epub.read_bytes()
+        # Custom settings do not depend on the publication connection.
+        m.dispatch(self.db,{"action":"disconnect_site"})
+        m.dispatch(self.db,{"action":"epub_branding_save","branding":{"enabled":True,"text":"My own library","url":"https://www.example.org","placement":"after_cover","section":1}})
+        self.assertEqual(epub.read_bytes(),before)
+        self.assertTrue(self.find()["epubCheck"]["cover"]);self.assertTrue(m.scan(self.db)["epubBranding"])
+        self.assertFalse(any("отметк" in d["message"] for d in self.find()["diagnostics"]))
+        m.dispatch(self.db,{"action":"embed_cover","path":rel})
+        self.assertTrue(any(b.read_bytes()==before for b in self.a.glob(".bookworkflow-cover-*.epub")))
+        with zipfile.ZipFile(epub) as z:
+            raw=z.read("OEBPS/bwm-site-credit.xhtml")
+            self.assertIn(b"My own library",raw);self.assertIn(b"https://www.example.org",raw)
+            self.assertNotIn(b"islamiclibrary.net",raw)
+        with self.assertRaises(m.ManagerError):m.save_branding(self.db,{"enabled":True,"text":"test","url":"javascript:alert(1)"})
+        self.assertEqual(m.branding_settings(self.db)["text"],"My own library")
+        make_epub(epub,signed=True);before=epub.read_bytes()
+        with self.assertRaises(m.ManagerError):m.dispatch(self.db,{"action":"embed_cover","path":rel})
+        self.assertEqual(epub.read_bytes(),before)
 
     def test_manual_cover_replacement_backup_and_no_duplicate(self):
         epub=self.a/(self.a.name+".epub");jpg=self.a/(self.a.name+".jpg")

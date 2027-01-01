@@ -3,7 +3,7 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 let src=fs.readFileSync(fs.existsSync(path.resolve(__dirname,"../Source/index.html"))?path.resolve(__dirname,"../Source/index.html"):path.resolve(__dirname,"index.html"),"utf8").match(/<script>([\s\S]+)<\/script>/)[1];
 const mark='$("choose-root").onclick=()=>data.root?chooseRoot():setupWizard();';
 assert(src.includes(mark));
-src=src.replace(mark,'globalThis.logic={getResults,stateFilter,status,stats,size,esc,pLabel,manualBadge,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed,canMakeMockup,canEditMockup,publicationMatch,publicationCategoryMatch,batchPublicationProgress,splitAuthors};return;'+mark);
+src=src.replace(mark,'globalThis.logic={megaPhase,literalInputEvent,getResults,stateFilter,status,stats,size,esc,pLabel,manualBadge,filePresentation,diagnosticMatch,catLabel,ready,groupFiles,authorSimilar,authorRows,authorSuggestions,canMakePDF,canEmbed,canMakeMockup,canEditMockup,publicationMatch,publicationCategoryMatch,batchPublicationProgress,splitAuthors};return;'+mark);
 const ctx={window:{},document:{getElementById:()=>({})}};vm.createContext(ctx);vm.runInContext(src,ctx);const c=ctx.logic;
 const types=["pdf","docx","epub","jpg","png","txt"];
 function b(title,author,language,category,p,online,priority){return {title,author,language,category,present:p,online:{status:online},priority,modified:0,files:Object.fromEntries(types.map((k,i)=>[k,i<p?{size:100}:null]))};}
@@ -128,3 +128,33 @@ assert.match(c.pLabel(discrepancy),/Опубликовано · сверить/)
 assert.equal(c.manualBadge({...discrepancy,manualPublicationAt:"2026-12-26"}),"");
 assert.match(c.manualBadge({...manual,online:{status:"not-found"}}),/Опубликовано вручную/);
 console.log("PASS: clear nonduplicating publication badges.");
+
+const partialPdf={size:100,canonical:true,pdfTextCheck:{status:"readable",pages:100,textPages:5}};
+assert.equal(c.filePresentation(partialPdf,["book.pdf"],true).cls,"good");
+assert.equal(c.filePresentation({...partialPdf,pdfTextCheck:{status:"no_text",pages:100,textPages:0}},["book.pdf"],true).cls,"bad");
+assert.match(c.filePresentation(partialPdf,["book.pdf"],true).label,/5\/100/);
+assert.equal(c.filePresentation({...partialPdf,pdfTextCheck:{status:"readable",pages:100,textPages:100}},["book.pdf"],true).cls,"good");
+assert.equal(c.diagnosticMatch({diagnostics:[{code:"pdf_text"}]},"pdf_text"),true);
+console.log("PASS: PDF text extraction warnings and page counts.");
+
+const literalSearchSource=fs.readFileSync(path.resolve(__dirname,"../Source/index.html"),"utf8").match(/<input\b[^>]*\bid="search"[^>]*>/)[0];
+for(const attr of ['autocorrect="off"','spellcheck="false"','autocomplete="off"','autocapitalize="none"','data-literal-input'])assert.ok(literalSearchSource.includes(attr));
+const literalField={tagName:"INPUT",value:"dost",hasAttribute:name=>name==="data-literal-input"};
+let canceled=false,stopped=false;
+const send=(type,inputType,extra={})=>c.literalInputEvent({type,target:literalField,inputType,cancelable:true,isComposing:false,preventDefault(){canceled=true},stopImmediatePropagation(){stopped=true},...extra});
+send("focusin");send("beforeinput","insertReplacementText");assert.equal(canceled,true);
+send("beforeinput","insertReplacementText",{cancelable:false});literalField.value="Dostoyevsky";send("input","insertReplacementText");
+assert.equal(literalField.value,"dost");assert.equal(stopped,true);
+literalField.value="Dost Diyarı";send("input","insertText");assert.equal(literalField.value,"Dost Diyarı");
+literalField.value="Müəllif";send("input","insertFromPaste");assert.equal(literalField.value,"Müəllif");
+send("compositionstart");literalField.value="Əli";send("input","insertReplacementText",{isComposing:true});send("compositionend");assert.equal(literalField.value,"Əli");
+const matches=[b("Dost Diyarı","","Azərbaycan","Ailə",6,"published",""),b("Dost Diyarının Yolçuları","","Azərbaycan","Ailə",6,"published","")];
+assert.equal(c.getResults(matches,{...opts,query:"dost"}).length,2);
+console.log("PASS: catalog search and metadata fields preserve literal text, paste and input composition.");
+
+assert.equal(c.megaPhase({enabled:true,lastSync:"2027-01-01",pending:0,errors:[]},false,"copy"),"Копирование завершено");
+assert.equal(c.megaPhase({enabled:true,lastSync:"2027-01-01",pending:0,errors:[{}]},false,"copy"),"Завершено с ошибками");
+assert.equal(c.megaPhase({enabled:true,runError:"offline",pending:1},false,"copy"),"Копирование прервано");
+assert.equal(c.megaPhase({enabled:false},false,"copy"),"На паузе");
+assert.equal(c.megaPhase({enabled:true},true,"retry"),"Исправление ошибок…");
+console.log("PASS: MEGA completion, paused, interrupted and repair states.");

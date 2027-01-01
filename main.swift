@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             web.loadFileURL(page,allowingReadAccessTo:page.deletingLastPathComponent())
         }
     }
+    let pdfWorker = DispatchQueue(label: "org.bookworkflow.manager.pdftext", qos: .utility)
     let megaWorker = DispatchQueue(label: "org.bookworkflow.manager.mega", qos: .utility)
     let worker = DispatchQueue(label: "org.bookworkflow.manager.worker", qos: .userInitiated)
     var dataURL: URL {
@@ -174,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         command(settings,"Резервное копирование MEGA","mega-settings")
         command(settings,"Обязательные форматы","formats")
         command(settings,"Шаблон мокапа","mockup-template")
+        command(settings,"Отметка EPUB","epub-branding")
         command(settings,"Язык интерфейса","language")
         command(settings,"Оформление","theme")
         let help=submenu(t("Помощь"))
@@ -337,7 +339,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return response
     }
     func dispatchBackend(_ id: String, _ body: [String: Any]) {
-        let queue = ["mega_run","mega_restore","mega_connect","mega_probe"].contains(body["action"] as? String ?? "") ? megaWorker : worker
+        let action = body["action"] as? String ?? ""
+        let queue = action == "pdf_text_check" ? pdfWorker : ["mega_run","mega_restore","mega_connect","mega_probe","mega_restart"].contains(action) ? megaWorker : worker
         queue.async {
             do {
                 var enriched = body
@@ -629,6 +632,35 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--validate-p
     }
     exit(1)
 }
+// Extract local text only, not page images or OCR. Ignore isolated page
+// numbers and replacement glyphs so scanned pages are not marked readable.
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--check-pdf-text" {
+    var result: [String: Any] = ["status":"unverified","pages":0,"textPages":0]
+    if let pdf = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[2])) {
+        let total = pdf.pageCount
+        if pdf.isLocked || !pdf.allowsCopying {
+            result = ["status":"restricted","pages":total,"textPages":0]
+        } else if total > 0 {
+            var readable = 0, failed = false
+            for index in 0..<total {
+                autoreleasepool {
+                    guard let page = pdf.page(at:index) else { failed = true; return }
+                    if let string = page.string {
+                        var letters = 0
+                        for scalar in string.unicodeScalars {
+                            if CharacterSet.letters.contains(scalar) { letters += 1 }
+                            if letters >= 20 { readable += 1; break }
+                        }
+                    }
+                }
+            }
+            result = ["status":failed ? "unverified" : "ok","pages":total,"textPages":readable]
+        }
+    }
+    if let bytes = try? JSONSerialization.data(withJSONObject:result), let json = String(data:bytes,encoding:.utf8) { print(json); exit(0) }
+    exit(1)
+}
+
 let delegate = AppDelegate()
 let app = NSApplication.shared
 app.delegate = delegate

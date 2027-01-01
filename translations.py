@@ -774,6 +774,68 @@ MEGA: сначала устраните повторяющиеся файлы.|M
 MEGA: исходный файл изменился. Повторная проверка позже.|MEGA: source file changed. Will check again later.|MEGA: ilkin fayl dəyişib. Sonra yenidən yoxlanılacaq.|MEGA: kaynak dosya değişti. Daha sonra yeniden kontrol edilecek.
 MEGA: неполное сканирование. Изменения в облаке остановлены.|MEGA: incomplete scan. Cloud changes paused.|MEGA: natamam skan. Buluddakı dəyişikliklər dayandırılıb.|MEGA: eksik tarama. Bulut değişiklikleri durduruldu.
 MEGA: папка книги уже существует. Восстановление не перезаписывает файлы.|MEGA: book folder already exists. Restore never overwrites files.|MEGA: kitab qovluğu artıq mövcuddur. Bərpa faylları əvəz etmir.|MEGA: kitap klasörü zaten var. Geri yükleme dosyaların üzerine yazmaz.
+PDF: проблемы с текстом|PDF text issues|PDF mətn problemləri|PDF metin sorunları
+PDF: нет достаточного текста|PDF: insufficient extractable text|PDF: kifayət qədər çıxarıla bilən mətn yoxdur|PDF: yeterli çıkarılabilir metin yok
+PDF: текст доступен не на всех страницах|PDF: text is not available on every page|PDF: bütün səhifələrdə mətn yoxdur|PDF: tüm sayfalarda metin yok
+PDF: извлечение текста ограничено|PDF: text extraction is restricted|PDF: mətn çıxarılması məhduddur|PDF: metin çıkarma kısıtlı
+PDF: не удалось проверить текстовый слой|PDF: text layer could not be checked|PDF: mətn qatını yoxlamaq olmadı|PDF: metin katmanı denetlenemedi
+Проверка текста ожидается|Text check pending|Mətn yoxlaması gözlənilir|Metin denetimi bekleniyor
+Текст читается|Text readable|Mətn oxunur|Metin okunabilir
+Частично читаемый PDF|Partly readable PDF|Qismən oxunan PDF|Kısmen okunabilir PDF
+Нет достаточного текста|Insufficient extractable text|Kifayət qədər mətn yoxdur|Yeterli metin yok
+Извлечение текста ограничено|Text extraction restricted|Mətn çıxarılması məhduddur|Metin çıkarma kısıtlı
+Не удалось проверить текст|Unable to check text|Mətni yoxlamaq olmadı|Metin denetlenemedi
+стр.|pp.|səh.|sf.
+Страница сайта добавлена|Website page added|Sayt səhifəsi əlavə edildi|Site sayfası eklendi
+Добавить страницу сайта|Add website page|Sayt səhifəsini əlavə et|Site sayfası ekle
+Добавить страницу сайта?|Add website page?|Sayt səhifəsi əlavə edilsin?|Site sayfası eklensin mi?
+После обложки будет добавлена страница со ссылкой на сайт.|A page linking to the site will be added after the cover.|Üz qabığından sonra sayta keçid olan səhifə əlavə ediləcək.|Kapaktan sonra site bağlantısı olan bir sayfa eklenecek.
+В EPUB обнаружено несколько страниц сайта.|Multiple website pages found in EPUB.|EPUB-da bir neçə sayt səhifəsi tapıldı.|EPUB içinde birden fazla site sayfası bulundu.
+Страницу сайта нельзя безопасно добавить в EPUB с фиксированной вёрсткой.|The website page cannot be safely added to a fixed-layout EPUB.|Sabit tərtibatlı EPUB-a sayt səhifəsi təhlükəsiz əlavə edilə bilməz.|Sabit düzenli EPUB'a site sayfası güvenle eklenemez.
+Не удалось определить первую страницу EPUB.|Could not identify the first EPUB page.|EPUB-un ilk səhifəsini müəyyən etmək olmadı.|EPUB ilk sayfası belirlenemedi.
+Сначала вставьте обложку EPUB.|Embed the EPUB cover first.|Əvvəlcə EPUB üz qabığını əlavə edin.|Önce EPUB kapağını ekleyin.
+Не удалось проверить страницу сайта в EPUB.|Could not verify the website page in EPUB.|EPUB-da sayt səhifəsi yoxlanıla bilmədi.|EPUB içindeki site sayfası doğrulanamadı.
+Укажите HTTPS-адрес сайта без дополнительных путей.|Enter an HTTPS website address without extra paths.|Əlavə yollar olmadan HTTPS sayt ünvanı daxil edin.|Ek yol içermeyen HTTPS site adresi girin.
+Текст не читается|Text not readable|Mətn oxunmur|Metin okunamıyor
+Отметка EPUB|EPUB branding|EPUB nişanı|EPUB işareti
+Добавлять отметку при вставке или замене обложки|Add branding when embedding or replacing a cover|Üz qabığı əlavə edilərkən və ya dəyişdirilərkən nişanı əlavə et|Kapak eklerken veya değiştirirken işareti ekle
+Текст отметки|Branding text|Nişanın mətni|İşaret metni
+Название библиотеки или любой текст|Library name or custom text|Kitabxananın adı və ya istənilən mətn|Kütüphane adı veya özel metin
+Ссылка (необязательно)|Link (optional)|Keçid (istəyə bağlı)|Bağlantı (isteğe bağlı)
+Расположение|Placement|Yerləşmə|Konum
+После обложки (вторая часть книги)|After the cover (second reading section)|Üz qabığından sonra (ikinci oxu bölməsi)|Kapaktan sonra (ikinci okuma bölümü)
+После указанного раздела|After a specified section|Göstərilmiş bölmədən sonra|Belirtilen bölümden sonra
+В конце книги|At the end of the book|Kitabın sonunda|Kitabın sonunda
+В конце каждого текстового раздела|At the end of every text section|Hər mətn bölməsinin sonunda|Her metin bölümünün sonunda
+Номер текстового раздела|Text section number|Mətn bölməsinin nömrəsi|Metin bölüm numarası
+В EPUB номера физических страниц зависят от программы чтения и размера шрифта. Повторение доступно в конце каждого текстового раздела, а не на каждой экранной странице.|EPUB page numbers depend on the reader and font size. Repetition is available at the end of each text section, not on every screen page.|EPUB-da səhifə nömrələri oxu proqramından və şrift ölçüsündən asılıdır. Təkrar hər mətn bölməsinin sonunda mümkündür, hər ekran səhifəsində deyil.|EPUB sayfa numaraları okuyucuya ve yazı tipi boyutuna bağlıdır. Tekrarlama her metin bölümünün sonunda mümkündür, her ekran sayfasında değil.
+Существующие книги не изменяются автоматически. Отметка не влияет на готовность книги.|Existing books are not modified automatically. Branding does not affect readiness.|Mövcud kitablar avtomatik dəyişdirilmir. Nişan hazırlığa təsir etmir.|Mevcut kitaplar otomatik değiştirilmez. İşaret hazırlık durumunu etkilemez.
+Будет добавлена отметка EPUB согласно настройкам.|EPUB branding will be added according to your settings.|EPUB nişanı ayarlara uyğun əlavə ediləcək.|EPUB işareti ayarlara göre eklenecek.
+Некорректные настройки отметки EPUB.|Invalid EPUB branding settings.|EPUB nişanı ayarları yanlışdır.|Geçersiz EPUB işareti ayarları.
+Введите текст до 300 символов или HTTPS-ссылку.|Enter text up to 300 characters or an HTTPS link.|300 simvoladək mətn və ya HTTPS keçidi daxil edin.|300 karaktere kadar metin veya HTTPS bağlantısı girin.
+Введите корректную HTTPS-ссылку.|Enter a valid HTTPS link.|Düzgün HTTPS keçidi daxil edin.|Geçerli bir HTTPS bağlantısı girin.
+Не удалось безопасно добавить отметку в раздел EPUB.|Could not safely add branding to the EPUB section.|EPUB bölməsinə nişanı təhlükəsiz əlavə etmək olmadı.|EPUB bölümüne işaret güvenle eklenemedi.
+В EPUB нет подходящих текстовых разделов.|No suitable EPUB text sections found.|EPUB-da uyğun mətn bölmələri tapılmadı.|EPUB içinde uygun metin bölümleri bulunamadı.
+Раздел EPUB слишком большой для безопасного изменения.|EPUB section is too large to modify safely.|EPUB bölməsi təhlükəsiz dəyişiklik üçün çox böyükdür.|EPUB bölümü güvenli değişiklik için çok büyük.
+В EPUB меньше разделов, чем указано в настройках отметки.|EPUB has fewer sections than specified in branding settings.|EPUB-da nişan ayarlarında göstəriləndən daha az bölmə var.|EPUB, işaret ayarlarında belirtilenden daha az bölüm içeriyor.
+Не удалось проверить отметку EPUB.|Could not verify EPUB branding.|EPUB nişanı yoxlanıla bilmədi.|EPUB işareti doğrulanamadı.
+После титульной страницы|After the title page|Titul səhifəsindən sonra|Başlık sayfasından sonra
+Если отдельная титульная страница не найдена, отметка добавляется после обложки.|If no separate title page is found, branding is added after the cover.|Ayrıca titul səhifəsi tapılmasa, nişan üz qabığından sonra əlavə olunur.|Ayrı bir başlık sayfası bulunamazsa işaret kapaktan sonra eklenir.
+Остановка после текущей книги…|Stopping after the current book…|Cari kitabdan sonra dayanır…|Geçerli kitaptan sonra durduruluyor…
+Восстановление подключения…|Reconnecting…|Bağlantı bərpa olunur…|Bağlantı yeniden kuruluyor…
+Проверка облака…|Verifying cloud…|Bulud yoxlanılır…|Bulut doğrulanıyor…
+Исправление ошибок…|Repairing errors…|Xətalar düzəldilir…|Hatalar düzeltiliyor…
+Копирование…|Backing up…|Köçürülür…|Yedekleniyor…
+Копирование прервано|Backup interrupted|Köçürmə dayandı|Yedekleme kesildi
+Завершено с ошибками|Completed with errors|Xətalarla tamamlandı|Hatalarla tamamlandı
+Копирование завершено|Backup complete|Köçürmə tamamlandı|Yedekleme tamamlandı
+Ожидание копирования|Waiting to back up|Köçürmə gözlənilir|Yedekleme bekleniyor
+Ошибки резервного копирования|Backup errors|Ehtiyat nüsxə xətaları|Yedekleme hataları
+Исправить ошибки MEGA|Repair MEGA errors|MEGA xətalarını düzəlt|MEGA hatalarını düzelt
+Перезапустить MEGA CMD|Restart MEGA CMD|MEGA CMD-ni yenidən başlat|MEGA CMD uygulamasını yeniden başlat
+Перезапустить|Restart|Yenidən başlat|Yeniden başlat
+Это может прервать другие активные загрузки MEGA CMD. Сохранённые облачные файлы не удаляются.|This may interrupt other active MEGA CMD transfers. Saved cloud files are not deleted.|Bu, digər aktiv MEGA CMD yükləmələrini dayandıra bilər. Buludda saxlanmış fayllar silinmir.|Bu işlem diğer etkin MEGA CMD aktarımlarını kesebilir. Bulutta saklanan dosyalar silinmez.
+MEGA CMD не отвечает. Копирование будет продолжено после восстановления подключения.|MEGA CMD is not responding. Backup will continue after reconnection.|MEGA CMD cavab vermir. Bağlantı bərpa olunduqdan sonra köçürmə davam edəcək.|MEGA CMD yanıt vermiyor. Bağlantı yeniden kurulduktan sonra yedekleme devam edecek.
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

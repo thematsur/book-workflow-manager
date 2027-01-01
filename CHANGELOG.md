@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.2 — MEGA recovery, PDF checks and EPUB branding (2027-01-01)
+
+- MEGA: escape unsupported cloud path components without renaming local books; restore original file names from the catalog.
+- MEGA: repair only failed books, verify existing cloud bytes before resuming interrupted uploads; retain ambiguous records for review.
+- MEGA: stop a batch when the daemon is unresponsive, retry read-only commands, resume on reconnection, and offer an explicit verified-daemon restart.
+- MEGA: show clear completed/paused/interrupted states, live counts and periodic quota refresh.
+
+- Disable native spell correction and automatic text replacement for multilingual searches and book/author names; preserve the literal typed query when selecting a search result.
+
+- Background local PDF text-layer checks with two readability outcomes, informational per-page counts, revision cache and a separate issues group for insufficient, restricted or unverified text.
+- Opt-in EPUB branding independent of website integration: configurable text/link, after-cover, after-title-page, numbered-section, end-of-book or per-section footer placement, with no retroactive changes or readiness requirement.
+
 ## 1.6.1 — MEGA compatibility fix (2027-01-01)
 
 - Accept MEGAcmd’s absolute folder-path heading in long handle listings, including empty directories.
