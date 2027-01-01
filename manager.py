@@ -34,7 +34,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.6.3"
+APP_VERSION = "1.6.4"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),

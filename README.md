@@ -4,11 +4,11 @@
   <p><strong>Your books. Your folders. One organized workflow.</strong></p>
   <p>A free, open-source, local-first macOS book library manager for organizing PDF, DOCX and EPUB collections, preparing book files and tracking publication.</p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.6.3-28634e" alt="Version 1.6.3">
+    <img src="https://img.shields.io/badge/version-1.6.4-28634e" alt="Version 1.6.4">
     <img src="https://img.shields.io/badge/macOS-Intel%20%26%20Apple%20silicon-222222" alt="macOS Intel and Apple silicon">
     <img src="https://img.shields.io/badge/license-MIT-28634e" alt="MIT license">
   </p>
-  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip">Download version 1.6.3</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
+  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip">Download version 1.6.4</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
 </div>
 
 ## What it does
@@ -85,7 +85,7 @@ cd book-workflow-manager
 bash Install.command
 ```
 
-The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The current release is **1.6.3**. Download the source archive or update from the application menu.
+The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The current release is **1.6.4**. Download the source archive or update from the application menu.
 
 ### First use
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.4 — macOS installer test fix (2027-01-01)
+
+- Compare additional Word file identity rather than literal path spelling, including a symlink alias regression check. Fix the false installation failure on macOS when temporary paths use /var versus /private/var. No changes to book files, MEGA behavior or publication.
+
 ## 1.6.3 — background PDF checks and additional Word files (2027-01-01)
 
 - Compile and sign a separate CLI helper for native PDF and mockup tasks so checks do not relaunch the graphical app. Start PDF checks after catalog display, reduce worker priority, and add persistent pause/resume.

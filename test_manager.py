@@ -280,7 +280,14 @@ class TestManager(unittest.TestCase):
         self.assertFalse(any(d["kind"]=="docx" for d in b["diagnostics"]))
         self.assertEqual(b["files"]["docx"]["name"],primary.name)
         self.assertEqual([x["name"] for x in b["additionalWordFiles"]],[aux.name])
-        self.assertEqual(m.dispatch(self.db,{"action":"open_aux_word","path":b["path"],"name":aux.name})["openPath"],str(aux))
+        opened=Path(m.dispatch(self.db,{"action":"open_aux_word","path":b["path"],"name":aux.name})["openPath"])
+        # macOS often spells temporary directories as /var/... or /private/var/....
+        # Verify file identity rather than the lexical spelling of its path.
+        self.assertTrue(opened.samefile(aux))
+        alias=self.base/"test-library-alias"
+        alias.symlink_to(self.root.resolve(),target_is_directory=True)
+        self.assertTrue(opened.samefile(alias/b["path"]/aux.name))
+        alias.unlink()
         self.assertEqual(m.publish_files(self.db,self.root,self.a,b)[1]["docx"],primary)
         self.assertEqual(m.word_audit_item(self.a)["name"],primary.name)
         self.assertIn(aux,m.archive_selection(self.root,[b["path"]],["docx"]))

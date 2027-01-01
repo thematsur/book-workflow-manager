@@ -1,6 +1,6 @@
 # Privacy — Book Workflow Manager
 
-Last updated: 2027-01-01. Describes version 1.6.3 and the documented local workflow.
+Last updated: 2027-01-01. Describes version 1.6.4 and the documented local workflow.
 
 The program indexes books and metadata in the selected local folders; local preferences and catalog data are stored separately in its application support directory, including a SQLite database. File paths, author/title information, publication status, and connection configuration may be retained locally. The app can move, rename, convert, export or replace files as directed by the user. Keep independent backups of your collections.
 
