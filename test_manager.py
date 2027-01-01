@@ -225,6 +225,22 @@ class TestManager(unittest.TestCase):
         self.assertEqual(m.mega_parse_listing(current),m.mega_parse_listing(raw))
         with self.assertRaises(m.ManagerError):m.mega_parse_listing(raw+raw)
         with self.assertRaises(m.ManagerError):m.mega_quota("unknown")
+    def test_mega_listing_handle_path_heading_and_empty(self):
+        # Real output structure from a macOS MEGAcmd handle listing.
+        heading="/Book Workflow Manager-0123456789ab:"
+        header="FLAGS VERS            SIZE              DATE          HANDLE NAME"
+        empty=heading+"\n"+header+"\n"
+        self.assertEqual(m.mega_parse_listing(empty),{})
+        entries=header+"\n"+"d---    -               - 20270101083221 H:01234567 Library\n"+"----    1            1024 20270101083221 H:abcdefgh Sample book.pdf\n"
+        self.assertEqual(m.mega_parse_listing(heading+"\n"+entries)["Library"]["handle"],"H:01234567")
+        self.assertEqual(m.mega_parse_listing(header+"\n"+heading+"\n"),{})
+        for invalid in ("",heading,empty+"unknown status\n",empty+empty,entries+"/other:\n", "not a listing\n"+header):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(m.ManagerError):m.mega_parse_listing(invalid)
+        cli=m.MegaCLI.__new__(m.MegaCLI)
+        with patch.object(cli,"call",return_value=empty) as call:
+            self.assertEqual(cli.listing("H:01234567"),{})
+            call.assert_called_once_with("ls","-l","--show-handles","--time-format=%Y%m%d%H%M%S","H:01234567")
     def tearDown(self):self.db.close();self.tmp.cleanup()
     def find(self,folder=None):
         folder=folder or self.a

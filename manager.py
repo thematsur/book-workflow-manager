@@ -33,7 +33,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.6.1"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -2498,22 +2498,37 @@ def mega_quota(text):
     return {"used":used,"total":total,"free":max(0,total-used)}
 
 def mega_parse_listing(text):
-    # Current MEGAcmd puts HANDLE before NAME in long listings. Accept the
-    # older suffix form too. Fail closed on unknown or duplicate entries.
+    # MEGAcmd long listings of a folder addressed by handle can start with
+    # the absolute folder path followed by ":" (even when it is empty).
+    # Accept one such heading before the rows, never multiple sections or
+    # arbitrary status/log lines. Require a valid column header.
     result={}
-    prefix=r"\s*([d-][a-zA-Z-]{3})\s+([\d>-]+)\s+([\d-]+)\s+(\d{14}) "
+    header=False
+    heading=False
+    invalid="MEGA: неизвестный формат списка файлов."
+    prefix=r"\s*([d-][a-zA-Z-]{3})\s+([\d>-]+)\s+([\d-]+)\s+(\d{14})\s+"
     for line in text.splitlines():
-        if not line.strip() or re.fullmatch(r"\s*FLAGS\s+VERS\s+SIZE\s+DATE\s+(?:HANDLE\s+)?NAME\s*",line):continue
+        if not line.strip():continue
+        if re.fullmatch(r"\s*FLAGS\s+VERS\s+SIZE\s+DATE\s+(?:HANDLE\s+)?NAME\s*",line):
+            if header or result:raise ManagerError(invalid)
+            header=True
+            continue
+        if re.fullmatch(r"/[^\x00-\x1f\x7f]*:\s*",line):
+            if heading or result:raise ManagerError(invalid)
+            heading=True
+            continue
+        if not header:raise ManagerError(invalid)
         current=re.fullmatch(prefix+r"(H:[A-Za-z0-9_-]{8}) (.+)",line)
         if current:
             flags,_,n,_,h,name=current.groups()
         else:
             old=re.fullmatch(prefix+r"(.+?)\s+<(H:[A-Za-z0-9_-]{8})>\s*",line)
-            if not old:raise ManagerError("MEGA: неизвестный формат списка файлов.")
+            if not old:raise ManagerError(invalid)
             flags,_,n,_,name,h=old.groups()
         name=unicodedata.normalize("NFC",name)
         if name in result or (flags[0]=="-" and not n.isdigit()):raise ManagerError(MEGA_CONFLICT)
         result[name]={"handle":h,"dir":flags[0]=="d","size":int(n) if n.isdigit() else 0}
+    if not header:raise ManagerError(invalid)
     return result
 
 class MegaCLI:

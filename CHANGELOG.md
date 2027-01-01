@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.1 — MEGA compatibility fix (2027-01-01)
+
+- Accept MEGAcmd’s absolute folder-path heading in long handle listings, including empty directories.
+- Preserve fail-closed behavior on unexpected output, repeated sections and ambiguous entries.
+- Added regression tests for the exact macOS listing structure.
+
 ## 1.6.0 — optional MEGA backup (2027-01-01)
 
 - Background one-way backup of completed books, preserving language and category folders.

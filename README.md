@@ -4,11 +4,11 @@
   <p><strong>Your books. Your folders. One organized workflow.</strong></p>
   <p>A free, open-source, local-first macOS book library manager for organizing PDF, DOCX and EPUB collections, preparing book files and tracking publication.</p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.6.0-28634e" alt="Version 1.6.0">
+    <img src="https://img.shields.io/badge/version-1.6.1-28634e" alt="Version 1.6.1">
     <img src="https://img.shields.io/badge/macOS-Intel%20%26%20Apple%20silicon-222222" alt="macOS Intel and Apple silicon">
     <img src="https://img.shields.io/badge/license-MIT-28634e" alt="MIT license">
   </p>
-  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip">Download version 1.6.0</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
+  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip">Download version 1.6.1</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
 </div>
 
 ## What it does
@@ -85,7 +85,7 @@ cd book-workflow-manager
 bash Install.command
 ```
 
-The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The current release is **1.6.0**. Download the source archive or update from the application menu.
+The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The current release is **1.6.1**. Download the source archive or update from the application menu.
 
 ### First use
 
@@ -125,7 +125,7 @@ For publication, your site needs compatible API routes and response formats for 
 - Online access is optional. The website login session is held only until the app exits. Publication sends selected metadata and files to the configured website.
 - Review author matches and possible duplicate publications before accepting them. File validation is structural, not a guarantee of complete file integrity.
 
-## Optional MEGA cloud backup (1.6.0)
+## Optional MEGA cloud backup (since 1.6.0)
 
 1. Install [official MEGA CMD](https://mega.nz/cmd) for your macOS version.
 2. Open its interactive console and run `login email@example.com`. Enter your password and MFA, if requested, **only in MEGA CMD**.
