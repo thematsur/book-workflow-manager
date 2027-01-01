@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             web.loadFileURL(page,allowingReadAccessTo:page.deletingLastPathComponent())
         }
     }
+    let megaWorker = DispatchQueue(label: "org.bookworkflow.manager.mega", qos: .utility)
     let worker = DispatchQueue(label: "org.bookworkflow.manager.worker", qos: .userInitiated)
     var dataURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -170,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         command(settings,"Мастер настройки","setup")
         command(settings,"Выбрать папку библиотеки","choose","o")
         command(settings,"Интеграции","integrations")
+        command(settings,"Резервное копирование MEGA","mega-settings")
         command(settings,"Обязательные форматы","formats")
         command(settings,"Шаблон мокапа","mockup-template")
         command(settings,"Язык интерфейса","language")
@@ -309,7 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         input.fileHandleForWriting.write(data)
         input.fileHandleForWriting.closeFile()
         var result=Data()
-        if ["api_sync","publish_run","publish_batch","publish_prepare_batch"].contains(body["action"] as? String ?? "") {
+        if ["api_sync","publish_run","publish_batch","publish_prepare_batch","mega_run"].contains(body["action"] as? String ?? "") {
             var buffer=Data()
             while true {
                 let chunk=output.fileHandleForReading.availableData
@@ -335,11 +337,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return response
     }
     func dispatchBackend(_ id: String, _ body: [String: Any]) {
-        worker.async {
+        let queue = ["mega_run","mega_restore","mega_connect","mega_probe"].contains(body["action"] as? String ?? "") ? megaWorker : worker
+        queue.async {
             do {
                 var enriched = body
                 enriched["uiLanguage"] = self.language
-                if ["api_sync","publish_run","publish_batch","publish_prepare_batch"].contains(body["action"] as? String ?? "") { enriched["emitProgress"]=true }
+                if ["api_sync","publish_run","publish_batch","publish_prepare_batch","mega_run"].contains(body["action"] as? String ?? "") { enriched["emitProgress"]=true }
                 let response = try self.backend(enriched) { event in
                     DispatchQueue.main.async { self.respondProgress(id,event) }
                 }
@@ -482,6 +485,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             panel.allowedFileTypes=["json"]
             if panel.runModal() == .OK, let url=panel.url { respond(id,["ok":true,"source":url.path]) }
             else { respond(id,["ok":true,"cancelled":true]) }
+        case "mega_download":
+            if let url = URL(string:"https://mega.nz/cmd") { NSWorkspace.shared.open(url) }
+            respond(id,["ok":true])
         case "save_backup":
             guard let text=body["text"] as? String, let bytes=text.data(using:.utf8) else { failure(id,t("Нет данных."));return }
             let panel=NSSavePanel()

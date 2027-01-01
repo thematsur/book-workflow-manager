@@ -4,11 +4,11 @@
   <p><strong>Your books. Your folders. One organized workflow.</strong></p>
   <p>A free, open-source, local-first macOS book library manager for organizing PDF, DOCX and EPUB collections, preparing book files and tracking publication.</p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.5.0-28634e" alt="Version 1.5.0">
+    <img src="https://img.shields.io/badge/version-1.6.0-28634e" alt="Version 1.6.0">
     <img src="https://img.shields.io/badge/macOS-Intel%20%26%20Apple%20silicon-222222" alt="macOS Intel and Apple silicon">
     <img src="https://img.shields.io/badge/license-MIT-28634e" alt="MIT license">
   </p>
-  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip">Download version 1.5.0</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
+  <p><b><a href="https://github.com/thematsur/book-workflow-manager/archive/refs/heads/main.zip">Download version 1.6.0</a></b> · <a href="#installation">Installation</a> · <a href="#workflow">Workflow</a> · <a href="#optional-website-integration">Website integration</a> · <a href="https://github.com/thematsur/book-workflow-manager/issues">Feedback</a></p>
 </div>
 
 ## What it does
@@ -85,7 +85,7 @@ cd book-workflow-manager
 bash Install.command
 ```
 
-The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The current release is **1.5.0**. Download the source archive or update from the application menu.
+The installer builds, tests and ad-hoc signs the app locally, installs it in `~/Applications` and opens it. There is no notarized prebuilt DMG. The current release is **1.6.0**. Download the source archive or update from the application menu.
 
 ### First use
 
@@ -119,11 +119,20 @@ For publication, your site needs compatible API routes and response formats for 
 
 ## Files, privacy and safety
 
-- Selecting a library folder does not copy or upload your files. Local books remain on your disk.
+- Selecting a library folder does not copy or upload your files. Local books remain on your disk. MEGA backup is disabled until you explicitly connect it.
 - Explicit operations (attach, rename, convert, replace cover) can change files. Back up important files before batch operations.
 - Catalog settings and metadata are stored separately from your books in the app support directory.
 - Online access is optional. The website login session is held only until the app exits. Publication sends selected metadata and files to the configured website.
 - Review author matches and possible duplicate publications before accepting them. File validation is structural, not a guarantee of complete file integrity.
+
+## Optional MEGA cloud backup (1.6.0)
+
+1. Install [official MEGA CMD](https://mega.nz/cmd) for your macOS version.
+2. Open its interactive console and run `login email@example.com`. Enter your password and MFA, if requested, **only in MEGA CMD**.
+3. In Book Workflow Manager choose **Settings → MEGA backup → Connect MEGA**. This explicitly enables automatic copying of completed books to a new private `Book Workflow Manager-…` folder; no password or session token is stored by this app.
+4. The sidebar shows free quota; open the panel for used/total quota, confirmed books, progress, errors, pause, verification and restore.
+
+The backup follows the local language/category/book hierarchy. It copies recognized book files (including optional configured formats), not hidden/temporary files, Kindle Create working folders or OPF metadata. Only books meeting your configured 100% readiness rule are copied. It runs in the background while the app is open and rechecks approximately every two minutes when idle. Changed files upload separately; folder/file renames reuse existing cloud files where possible. Previous versions and individually deleted books are retained in separate archives without automatic permanent deletion; they count toward your quota. A missing drive, changed account/root, ambiguous name, mass disappearance or unconfirmed transfer blocks unsafe operations. Keep the managed cloud directory private and do not edit it during backups. Restore a missing book from the panel; existing local folders are never overwritten. If your Mac or catalog database is lost, download the private Library and archive folders directly from MEGA. This is an optional one-way backup, not a bidirectional file sync. A real MEGA account and compatible MEGA CMD installation are required; native macOS/real account verification must be done after installation.
 
 ## New in 1.5.0
 
@@ -159,7 +168,7 @@ In a packaged source tree, use the same test files under `Tests/`. Native integr
 
 The application code and original project documentation are provided under the [MIT License](LICENSE). This does not grant any rights to third-party books, translations, cover images, mockup templates, fonts, dictionaries or other materials you process. Use, convert, upload and distribute only material you own, have permission to use, or may lawfully use under applicable public-domain rules or exceptions. A book available online is not necessarily in the public domain.
 
-Microsoft Word and LibreOffice, when installed separately, are external tools governed by their own terms and licenses. No affiliation with their developers or with any supported website is implied. The application does not include a publisher's catalog or credentials. Before reporting issues, remove personal information, private book content and access tokens from logs or screenshots. For copyright and security concerns, use the repository's issue tracker to request a private contact without including sensitive details.
+Microsoft Word, LibreOffice and MEGA CMD, when installed separately, are external tools governed by their own terms and licenses. No affiliation with their developers or with any supported website is implied. The application does not include a publisher's catalog or credentials. Before reporting issues, remove personal information, private book content and access tokens from logs or screenshots. For copyright and security concerns, use the repository's issue tracker to request a private contact without including sensitive details.
 
 Suggestions and bug reports are welcome in [GitHub Issues](https://github.com/thematsur/book-workflow-manager/issues). Please omit private book files and credentials from bug reports.
 

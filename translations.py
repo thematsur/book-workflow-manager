@@ -730,6 +730,50 @@ Supabase — только сверка каталога|Supabase — read-only c
 Подключение доступно, но каталог пуст. Проверьте права или добавьте книги.|Connection available, but the catalog is empty. Check permissions or add books.|Bağlantı mövcuddur, lakin kataloq boşdur. İcazələri yoxlayın və ya kitab əlavə edin.|Bağlantı kullanılabilir ancak katalog boş. İzinleri kontrol edin veya kitap ekleyin.
 
 Проверка подключения…|Checking connection…|Bağlantı yoxlanılır…|Bağlantı kontrol ediliyor…
+Резервное копирование MEGA|MEGA backup|MEGA ehtiyat nüsxəsi|MEGA yedekleme
+Резервная копия|Backup|Ehtiyat nüsxə|Yedek
+На паузе|Paused|Fasilədə|Duraklatıldı
+ГБ|GB|GB|GB
+свободно|free|boş|boş
+Использовано|Used|İstifadə olunub|Kullanılan
+Свободно|Free|Boş|Boş
+Книг в облаке:|Books in cloud:|Buludda kitablar:|Buluttaki kitaplar:
+Удалённые в архиве:|Archived deletions:|Arxivdə silinmişlər:|Arşivlenen silmeler:
+Последняя проверка:|Last check:|Son yoxlama:|Son kontrol:
+Сохраняйте готовые книги в отдельной приватной папке MEGA. Папки языков и категорий будут сохранены.|Back up completed books to a separate private MEGA folder. Language and category folders are preserved.|Hazır kitabları ayrıca şəxsi MEGA qovluğunda saxlayın. Dil və kateqoriya qovluqları qorunur.|Hazır kitapları ayrı bir özel MEGA klasörüne yedekleyin. Dil ve kategori klasörleri korunur.
+Установите официальный MEGA CMD.|Install official MEGA CMD.|Rəsmi MEGA CMD proqramını quraşdırın.|Resmî MEGA CMD uygulamasını kurun.
+Откройте MEGA CMD и войдите командой|Open MEGA CMD and sign in with|MEGA CMD-ni açın və əmrlə daxil olun|MEGA CMD uygulamasını açın ve komutla giriş yapın
+Пароль вводите только в MEGA CMD.|Enter your password only in MEGA CMD.|Şifrəni yalnız MEGA CMD-də daxil edin.|Parolanızı yalnız MEGA CMD içinde girin.
+Выберите подключение ниже. Все готовые книги начнут копироваться автоматически.|Connect below. All completed books will start backing up automatically.|Aşağıda qoşulun. Bütün hazır kitablar avtomatik köçürüləcək.|Aşağıdan bağlanın. Tüm hazır kitaplar otomatik yedeklenmeye başlayacak.
+Открыть MEGA CMD|Open MEGA CMD|MEGA CMD-ni aç|MEGA CMD aç
+Подключить MEGA|Connect MEGA|MEGA-ya qoşul|MEGA bağla
+Изменённые файлы и удалённые книги сохраняются в архиве. Они тоже занимают место. Копирование работает, пока приложение открыто.|Changed files and deleted books are kept in the archive. They also use storage. Backups run while the app is open.|Dəyişdirilmiş fayllar və silinmiş kitablar arxivdə saxlanılır. Onlar da yer tutur. Köçürmə proqram açıq olduqda işləyir.|Değiştirilen dosyalar ve silinen kitaplar arşivde tutulur. Bunlar da yer kaplar. Yedekleme uygulama açıkken çalışır.
+Восстановить книгу|Restore a book|Kitabı bərpa et|Kitabı geri yükle
+Приостановить|Pause|Fasilə ver|Duraklat
+Сверить облако|Verify cloud|Buludu yoxla|Bulutu doğrula
+Копировать сейчас|Back up now|İndi köçür|Şimdi yedekle
+Восстановление доступно, если локальная папка книги отсутствует. Существующие файлы не перезаписываются.|Restore is available when the local book folder is missing. Existing files are never overwritten.|Lokal kitab qovluğu olmadıqda bərpa mümkündür. Mövcud fayllar əvəz edilmir.|Yerel kitap klasörü yoksa geri yükleme yapılabilir. Mevcut dosyaların üzerine yazılmaz.
+Книга будет загружена в исходную папку библиотеки.|The book will be downloaded to its original library folder.|Kitab ilkin kitabxana qovluğuna endiriləcək.|Kitap asıl kitaplık klasörüne indirilecek.
+Книга восстановлена|Book restored|Kitab bərpa edildi|Kitap geri yüklendi
+Восстановить|Restore|Bərpa et|Geri yükle
+Архив|Archive|Arxiv|Arşiv
+Требуется проверка|Review needed|Yoxlama tələb olunur|Kontrol gerekli
+MEGA: операция не подтверждена. Проверьте подключение и облачную папку.|MEGA: operation not confirmed. Check connection and cloud folder.|MEGA: əməliyyat təsdiqlənmədi. Bağlantını və bulud qovluğunu yoxlayın.|MEGA: işlem doğrulanmadı. Bağlantıyı ve bulut klasörünü kontrol edin.
+MEGA: требуется проверка. Предыдущие версии сохранены; повторная загрузка заблокирована.|MEGA: review needed. Previous copies are retained; retry blocked.|MEGA: yoxlama tələb olunur. Əvvəlki nüsxələr qorunur; təkrar yükləmə bloklanıb.|MEGA: kontrol gerekli. Önceki kopyalar korunur; yeniden yükleme engellendi.
+MEGA: недостаточно свободного места.|MEGA: insufficient free space.|MEGA: boş yer kifayət deyil.|MEGA: boş alan yetersiz.
+MEGA: исходная папка библиотеки изменилась или недоступна.|MEGA: source library folder changed or unavailable.|MEGA: ilkin kitabxana qovluğu dəyişib və ya əlçatan deyil.|MEGA: kaynak kitaplık klasörü değişti veya erişilemiyor.
+MEGA: аккаунт изменился. Войдите в первоначальный аккаунт.|MEGA: account changed. Sign in to the original account.|MEGA: hesab dəyişib. İlkin hesaba daxil olun.|MEGA: hesap değişti. İlk hesaba giriş yapın.
+Установите официальный MEGA CMD и войдите в свой аккаунт.|Install official MEGA CMD and sign in to your account.|Rəsmi MEGA CMD proqramını quraşdırın və hesabınıza daxil olun.|Resmî MEGA CMD uygulamasını kurun ve hesabınıza giriş yapın.
+MEGA: обнаружено совпадение имени или изменение в облаке. Файлы не перезаписаны.|MEGA: name conflict or cloud change detected. Files were not overwritten.|MEGA: ad konflikti və ya bulud dəyişikliyi aşkarlandı. Fayllar əvəz edilmədi.|MEGA: ad çakışması veya bulut değişikliği bulundu. Dosyaların üzerine yazılmadı.
+MEGA: имя файла или папки не поддерживается.|MEGA: unsupported file or folder name.|MEGA: fayl və ya qovluq adı dəstəklənmir.|MEGA: dosya veya klasör adı desteklenmiyor.
+MEGA: не удалось определить объём хранилища.|MEGA: unable to determine storage quota.|MEGA: yaddaş həcmi müəyyən edilmədi.|MEGA: depolama kotası belirlenemedi.
+MEGA: неизвестный формат списка файлов.|MEGA: unrecognized file listing format.|MEGA: fayl siyahısının formatı tanınmadı.|MEGA: dosya liste biçimi tanınmadı.
+MEGA: операция уже выполняется.|MEGA: operation already running.|MEGA: əməliyyat artıq icra olunur.|MEGA: işlem zaten çalışıyor.
+MEGA: книга открыта для редактирования.|MEGA: book open for editing.|MEGA: kitab redaktə üçün açıqdır.|MEGA: kitap düzenlemek için açık.
+MEGA: сначала устраните повторяющиеся файлы.|MEGA: resolve duplicate files first.|MEGA: əvvəlcə təkrarlanan faylları düzəldin.|MEGA: önce yinelenen dosyaları düzeltin.
+MEGA: исходный файл изменился. Повторная проверка позже.|MEGA: source file changed. Will check again later.|MEGA: ilkin fayl dəyişib. Sonra yenidən yoxlanılacaq.|MEGA: kaynak dosya değişti. Daha sonra yeniden kontrol edilecek.
+MEGA: неполное сканирование. Изменения в облаке остановлены.|MEGA: incomplete scan. Cloud changes paused.|MEGA: natamam skan. Buluddakı dəyişikliklər dayandırılıb.|MEGA: eksik tarama. Bulut değişiklikleri durduruldu.
+MEGA: папка книги уже существует. Восстановление не перезаписывает файлы.|MEGA: book folder already exists. Restore never overwrites files.|MEGA: kitab qovluğu artıq mövcuddur. Bərpa faylları əvəz etmir.|MEGA: kitap klasörü zaten var. Geri yükleme dosyaların üzerine yazmaz.
 """
 LANGS=("en","az","tr")
 TABLE={lang:{} for lang in LANGS}

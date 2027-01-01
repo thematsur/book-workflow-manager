@@ -59,8 +59,8 @@ th .sort-head:hover{color:var(--accent)}.pill{max-width:100%;white-space:normal;
 <aside class="sidebar">
  <div class="brand"><div class="logo" aria-hidden="true"><svg viewBox="0 0 120 120"><rect x="5" y="5" width="110" height="110" rx="25" fill="#28634e"/><rect x="32" y="25" width="49" height="70" rx="5" fill="#e8f0eb"/><path d="M42 25V95" stroke="#abc8b9" stroke-width="3"/><path d="M51 43H71M51 52H71M51 61H64" stroke="#28634e" stroke-width="3" stroke-linecap="round"/><circle cx="84" cy="81" r="17" fill="#8bbd9e" stroke="#28634e" stroke-width="3"/><path d="M76 81L82 87L92 75" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div><div><strong>Book Workflow Manager</strong><small id="brand-site" class="hidden"></small></div></div>
  <div class="root" id="root-card"><b>Папка библиотеки</b><div class="root-path" id="root-path">Не выбрана</div><button id="choose-root">Выбрать папку…</button></div>
- <div class="side-scroll"><div class="side-label">Каталог</div><nav class="nav" id="base-nav"></nav><div class="website-only"><div class="side-label">Сайт</div><nav class="nav" id="website-nav"></nav></div><div class="side-label">Языки и категории</div><nav class="nav" id="langs"></nav><div class="side-label">Авторы</div><nav class="nav"><button id="authors-filter">Выбрать автора…</button></nav></div>
- <div class="side-footer nav hidden" aria-hidden="true"><button id="create-language">+ Язык / категория</button><button id="sync-settings">Интеграции</button><button id="sync-now"><span class="sync-dot" id="sync-dot"></span>Синхронизировать</button><button id="export-backup">Экспорт сведений</button><button id="import-backup">Импорт сведений</button><button id="theme-button">Оформление</button><button id="formats-button">Обязательные форматы</button><button id="language-button">Язык интерфейса</button><button id="update-button">Проверить обновления · 1.5.0</button></div>
+ <div class="side-scroll"><div class="side-label">Каталог</div><nav class="nav" id="base-nav"></nav><div class="website-only"><div class="side-label">Сайт</div><nav class="nav" id="website-nav"></nav></div><div id="mega-panel" class="hidden"><div class="side-label">MEGA</div><nav class="nav"><button id="mega-open"><span class="name" id="mega-caption"></span></button></nav><div id="mega-quota" class="hint" style="margin:0 7px"></div></div><div class="side-label">Языки и категории</div><nav class="nav" id="langs"></nav><div class="side-label">Авторы</div><nav class="nav"><button id="authors-filter">Выбрать автора…</button></nav></div>
+ <div class="side-footer nav hidden" aria-hidden="true"><button id="create-language">+ Язык / категория</button><button id="sync-settings">Интеграции</button><button id="sync-now"><span class="sync-dot" id="sync-dot"></span>Синхронизировать</button><button id="export-backup">Экспорт сведений</button><button id="import-backup">Импорт сведений</button><button id="theme-button">Оформление</button><button id="formats-button">Обязательные форматы</button><button id="language-button">Язык интерфейса</button><button id="update-button">Проверить обновления · 1.6.0</button></div>
 </aside>
 <div class="split" id="split-left" aria-label="Изменить ширину боковой панели"></div>
 <section class="main">
@@ -100,6 +100,7 @@ function ready(b){return typeof b.ready==="boolean"?b.ready:b.present===(b.total
 const PAGE=50,SESSION=Date.now().toString(36)+Math.random().toString(36);
 window.nativeProgress=function(id,event){
  if(!pending[id])return;
+ if(event.type==="mega"){megaEvent=event;megaPaint();return}
  if(event.type==="publication-preparation"){const p=$("publish-prep-count"),bar=$("publish-prep-bar");if(p&&bar){p.textContent=event.loaded+" / "+event.total;bar.max=event.total;bar.value=event.loaded}return}
  if(event.type==="publication"&&event.batch){batchPublicationProgress(event);return}
  if(event.type==="publication"){
@@ -858,6 +859,66 @@ $("choose-root").onclick=()=>data.root?chooseRoot():setupWizard(); $("language-b
 $("open-folder").onclick=()=>request("open_folder",{path:selected}).catch(infoError);
 $("export-backup").onclick=async()=>{try{const r=await request("export_backup"),saved=await request("save_backup",{text:r.text});if(saved.saved)showToast("Сведения каталога экспортированы")}catch(e){infoError(e)}};
 $("import-backup").onclick=async()=>{try{const file=await request("choose_backup");if(file.cancelled)return;if(!await confirmDialog("Импорт сведений","<p>Сведения каталога будут восстановлены для совпадающих локальных папок. Файлы книг не изменятся.</p>","Импортировать"))return;const r=await request("import_backup",{source:file.source});await refresh({detail:true});showToast("Восстановлено записей: "+r.count)}catch(e){infoError(e)}};
+let megaState={},megaWorking=false,megaEvent=null;
+function megaGB(n){return (Number(n||0)/1e9).toFixed(2)+" ГБ"}
+function megaPaint(){
+ const panel=$("mega-panel");if(!panel)return;
+ panel.classList.toggle("hidden",!megaState.connected);
+ const q=megaState.quota||{},p=megaEvent;
+ $("mega-caption").textContent=megaWorking?(p?p.processed+" / "+p.total:"Загрузка…"):megaState.enabled?(megaState.runError||(megaState.errors||[]).length?"Требуется проверка":"Резервная копия"):"На паузе";
+ $("mega-quota").textContent=q.total?megaGB(q.free)+" свободно":"—";
+ if($("mega-live")){
+  $("mega-live").textContent=megaWorking?(p?p.processed+" / "+p.total+" · "+p.book:"Подготовка…"):(megaState.runError||("Книг в облаке: "+(megaState.confirmed||0)));
+  const bar=$("mega-live-bar");if(bar){bar.max=Math.max(1,p?p.total:megaState.readyCount||1);bar.value=p?p.processed:megaState.processed||0}
+ }
+}
+async function megaLoad(){if(!native)return;try{megaState=await request("mega_status");megaPaint()}catch(e){if($("mega-live"))$("mega-live").textContent=e.message}}
+async function megaStart(audit=false,manual=false){
+ if(!native||!data.root||!megaState.enabled||megaWorking||busy)return;
+ megaWorking=true;megaEvent=null;megaPaint();
+ try{megaState=await request("mega_run",{audit:!!audit})}
+ catch(e){megaState.runError=e.message;if(manual)infoError(e)}
+ finally{megaWorking=false;megaEvent=null;await megaLoad();megaPaint();if($("mega-dialog"))megaDialogBody()}
+}
+async function megaDialog(){if(!native)return;await megaLoad();megaDialogBody()}
+function megaDialogBody(){
+ const q=megaState.quota||{},errors=megaState.errors||[];
+ let body='<div id="mega-dialog">';
+ if(!megaState.connected){
+  body+='<p>Сохраняйте готовые книги в отдельной приватной папке MEGA. Папки языков и категорий будут сохранены.</p><ol><li>Установите официальный MEGA CMD.</li><li>Откройте MEGA CMD и войдите командой <code>login email@example.com</code>. Пароль вводите только в MEGA CMD.</li><li>Выберите подключение ниже. Все готовые книги начнут копироваться автоматически.</li></ol><button id="mega-download">Открыть MEGA CMD</button>';
+ }else{
+  body+='<div class="stats"><div class="stat"><small>Использовано</small><b>'+esc(megaGB(q.used))+'</b></div><div class="stat good"><small>Свободно</small><b>'+esc(megaGB(q.free))+'</b></div><div class="stat"><small>Всего</small><b>'+esc(megaGB(q.total))+'</b></div></div><p>'+esc(megaState.remote)+'</p><div class="section-head"><b>Книг в облаке: '+(megaState.confirmed||0)+'</b><span>'+esc(megaGB(megaState.backupBytes))+'</span></div><div class="section-head"><span>Удалённые в архиве: '+(megaState.archived||0)+'</span><span>Ошибки: '+errors.length+'</span></div><p id="mega-live"></p><progress id="mega-live-bar" style="width:100%"></progress><p>Последняя проверка: '+esc(megaState.lastSync||"—")+'</p><p>Изменённые файлы и удалённые книги сохраняются в архиве. Они тоже занимают место. Копирование работает, пока приложение открыто.</p>';
+  if(errors.length)body+='<div class="changes">'+errors.slice(0,30).map(e=>'<div><b>'+esc(e.path)+'</b><div>'+esc(e.error)+'</div></div>').join("")+'</div>';
+ }
+ body+='</div>';
+ const buttons='<button id="mega-close">Закрыть</button>'+(megaState.connected?'<button id="mega-restore" '+(megaWorking?"disabled":"")+'>Восстановить книгу</button>'+(megaState.enabled?'<button id="mega-pause">Приостановить</button><button id="mega-check" '+(megaWorking?"disabled":"")+'>Сверить облако</button><button id="mega-now" class="primary" '+(megaWorking?"disabled":"")+'>Копировать сейчас</button>':'<button id="mega-connect" class="primary" '+(megaWorking?"disabled":"")+'>Продолжить</button>'):'<button id="mega-connect" class="primary">Подключить MEGA</button>');
+ modal("Резервное копирование MEGA",body,buttons);
+ $("mega-close").onclick=closeModal;
+ if($("mega-download"))$("mega-download").onclick=()=>request("mega_download").catch(infoError);
+ if($("mega-connect"))$("mega-connect").onclick=async()=>{
+  if(!data.root){showToast("Сначала выберите корневую папку библиотеки.",true);return}
+  const btn=$("mega-connect");btn.disabled=true;
+  try{megaState=await request("mega_connect");megaDialogBody();megaStart()}catch(e){infoError(e);btn.disabled=false}
+ };
+ if($("mega-pause"))$("mega-pause").onclick=async()=>{try{megaState=await request("mega_pause");megaPaint();megaDialogBody()}catch(e){infoError(e)}};
+ if($("mega-now"))$("mega-now").onclick=()=>{megaStart(false,true);megaDialogBody()};
+ if($("mega-check"))$("mega-check").onclick=()=>{megaStart(true,true);megaDialogBody()};
+ if($("mega-restore"))$("mega-restore").onclick=megaRestoreDialog;
+ megaPaint();
+}
+function megaRestoreDialog(){
+ const rows=megaState.restore||[];
+ modal("Восстановить книгу",'<p>Восстановление доступно, если локальная папка книги отсутствует. Существующие файлы не перезаписываются.</p><input id="mega-restore-search" placeholder="Название или автор"><div class="modal-list" id="mega-restore-list"></div>','<button id="mega-back">Назад</button>');
+ $("mega-back").onclick=megaDialogBody;
+ function draw(){const q=$("mega-restore-search").value.toLocaleLowerCase();const found=rows.filter(r=>r.path.toLocaleLowerCase().includes(q)).slice(0,100);$("mega-restore-list").innerHTML=found.map((r,i)=>'<button data-i="'+i+'">'+esc(r.path)+(r.archived?' <span class="pill">Архив</span>':'')+'</button>').join("");$("mega-restore-list").querySelectorAll("button").forEach(b=>b.onclick=()=>megaRestoreConfirm(found[Number(b.dataset.i)]))}
+ $("mega-restore-search").oninput=draw;draw()
+}
+function megaRestoreConfirm(r){
+ modal("Восстановить книгу",'<p>'+esc(r.path)+'</p><p>Книга будет загружена в исходную папку библиотеки.</p>','<button id="mega-back">Назад</button><button class="primary" id="mega-do-restore">Восстановить</button>');
+ $("mega-back").onclick=megaRestoreDialog;
+ $("mega-do-restore").onclick=async()=>{const b=$("mega-do-restore");b.disabled=true;try{if(megaWorking)throw Error("MEGA: операция уже выполняется.");megaWorking=true;await request("mega_restore",{key:r.key});closeModal();showToast("Книга восстановлена");await refresh();await megaLoad()}catch(e){infoError(e);b.disabled=false}finally{megaWorking=false;megaPaint()}};
+}
+
 window.nativeMenu=function(command){
  const ids={choose:"choose-root",add:"add-book",refresh:"scan",hierarchy:"create-language",integrations:"sync-settings",sync:"sync-now",export:"export-backup",import:"import-backup",theme:"theme-button",formats:"formats-button",language:"language-button",update:"update-button"};
  if(busy||scanning){showToast("Проверка файлов…");return}
@@ -867,6 +928,7 @@ window.nativeMenu=function(command){
  if(command.startsWith("sort-")){setSort(command.slice(5));return}
  if(command==="site-open"){if(data.integration&&data.integration.adminUrl)request("site_login",{url:data.integration.adminUrl}).catch(infoError);else showToast("Сначала подключите сайт");return}
  if(command==="publish-selected"){const visible=new Set(currentResults().map(b=>b.path));const paths=selectionPaths().length?selectionPaths():selected&&visible.has(selected)?[selected]:[];const items=data.books.filter(b=>paths.includes(b.path)&&ready(b)&&!b.manualPublicationAt&&status(b)!=="published");if(items.length)publishDialog(items);else showToast("Нет подходящих книг");return}
+ if(command==="mega-settings"){megaDialog();return}
  if(command==="setup"){setupWizard();return}
  if(command==="mockup-template"){mockupSettingsDialog();return}
  if(command==="authors"){authorDialog();return}
@@ -877,7 +939,7 @@ window.nativeMenu=function(command){
  if(command==="history"){historyDialog();return}
  if(command==="file-stats"){fileStats();return}
  if(command==="export-zip"){if(native)exportZip();return}
- if(command==="about"){modal("О программе",'<p><b>Book Workflow Manager 1.5.0</b></p><p>Каталог и подготовка книг. Локальное хранение и открытый исходный код.</p>','<button id="modal-cancel">Закрыть</button>');$("modal-cancel").onclick=closeModal;return}
+ if(command==="about"){modal("О программе",'<p><b>Book Workflow Manager 1.6.0</b></p><p>Каталог и подготовка книг. Локальное хранение и открытый исходный код.</p>','<button id="modal-cancel">Закрыть</button>');$("modal-cancel").onclick=closeModal;return}
  if(command==="sync"&&!(data.integration&&data.integration.connected)){showToast("Сначала подключите сайт");return}
  const id=ids[command],el=id?$(id):null;
  if(el&&!el.disabled)el.click();else if(el&&scanning)showToast("Проверка файлов…");
@@ -900,8 +962,9 @@ function preview(action,args){const mk=(title,author,language,category,present,o
  return Promise.reject(Error("Функция доступна только в версии macOS."));
 }
 if(!native){$("preview-note").classList.remove("hidden");["choose-root","sync-settings","sync-now","language-button","formats-button","update-button","export-backup","import-backup","create-language","add-book"].forEach(x=>$(x).disabled=true)}
-drawDetail();refresh({selectFirst:true}).then(ok=>{if(ok&&native&&data.setupNeeded&&!$("modals").children.length)setupWizard()});
-if(native){setInterval(()=>{if(!busy&&!descDirty&&!$("modals").children.length&&data.root)refresh({detail:false})},60000);setInterval(()=>{if(autoSync&&!(data.integration&&data.integration.adminUrl)&&data.integration&&data.integration.connected&&!syncWorking&&!busy&&!$("modals").children.length)synchronize()},900000)}
+$("mega-open").onclick=megaDialog;
+drawDetail();refresh({selectFirst:true}).then(async ok=>{if(ok&&native&&data.setupNeeded&&!$("modals").children.length)setupWizard();if(native){await megaLoad();megaStart()}});
+if(native){setInterval(()=>{if(!busy&&!scanning&&!$("modals").children.length)megaStart()},120000);setInterval(()=>{if(!busy&&!descDirty&&!$("modals").children.length&&data.root)refresh({detail:false})},60000);setInterval(()=>{if(autoSync&&!(data.integration&&data.integration.adminUrl)&&data.integration&&data.integration.connected&&!syncWorking&&!busy&&!$("modals").children.length)synchronize()},900000)}
 })();
 </script>
 </body>

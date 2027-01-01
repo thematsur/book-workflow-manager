@@ -111,6 +111,42 @@ def make_mockup_psd(path):
     section=struct.pack(">I",len(data))+data+struct.pack(">I",0)
     path.write_bytes(struct.pack(">4sH6sHIIHH",b"8BPS",1,b"\0"*6,3,64,64,8,3)+struct.pack(">III",0,0,len(section))+section+struct.pack(">H",0)+bytes([255])*(3*64*64))
 
+class FakeMega:
+    def __init__(self):
+        self.nodes={"/":dict(handle="H:00000000",dir=True,size=0)}
+        self.next=1;self.puts=[];self.account_id="account";self.limit=10**9;self.fail_put=False
+    def account(self):return self.account_id
+    def quota(self):
+        used=sum(v["size"] for v in self.nodes.values())
+        return {"used":used,"total":self.limit,"free":max(0,self.limit-used)}
+    def resolve(self,path):
+        if path.startswith("H:"):
+            return next(k for k,v in self.nodes.items() if v["handle"]==path)
+        return path
+    def listing(self,path):
+        path=self.resolve(path);prefix=path.rstrip("/")+"/"
+        return {k[len(prefix):]:{i:v[i] for i in ("handle","dir","size")} for k,v in self.nodes.items() if k.startswith(prefix) and k!=path and "/" not in k[len(prefix):]}
+    def add(self,path,data=None):
+        assert path not in self.nodes,path
+        self.nodes[path]=dict(handle="H:"+str(self.next).zfill(8),dir=data is None,size=len(data) if data is not None else 0,data=data)
+        self.next+=1
+    def mkdir(self,path):
+        assert str(Path(path).parent) in self.nodes,path
+        self.add(path)
+    def put(self,paths,handle):
+        path=self.resolve(handle);self.puts.append([Path(p).name for p in paths])
+        for p in paths:self.add(path+"/"+Path(p).name,Path(p).read_bytes())
+        if self.fail_put:raise m.ManagerError(m.MEGA_ERROR)
+    def move(self,handle,dest):
+        src=self.resolve(handle)
+        assert dest not in self.nodes and str(Path(dest).parent) in self.nodes
+        for key in list(self.nodes):
+            if key==src or key.startswith(src+"/"):self.nodes[dest+key[len(src):]]=self.nodes.pop(key)
+    def get(self,handle,local):
+        path=self.resolve(handle);target=Path(local)/Path(path).name;target.mkdir()
+        for name,v in self.listing(path).items():(target/name).write_bytes(self.nodes[path+"/"+name]["data"])
+
+
 class TestManager(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.base=Path(self.tmp.name);self.root=self.base/"Books"
@@ -121,6 +157,74 @@ class TestManager(unittest.TestCase):
         (self.root/"Türkçe"/"Kitaplar").mkdir(parents=True)
         self.db=m.catalog_state(self.base/"db")
         m.set_root(self.db,self.root)
+    def mega_test_ready(self):
+        make_epub(self.a/(self.a.name+".epub"),cover=True)
+        cli=FakeMega();cfg=m.mega_connect(self.db,cli)
+        self.assertTrue(cfg["connected"]);return cli
+    def test_mega_ready_incremental_rename_archive_restore(self):
+        cli=self.mega_test_ready()
+        first=m.mega_run(self.db,cli=cli)
+        self.assertEqual(first["confirmed"],1);self.assertEqual(len(cli.puts),1)
+        self.assertEqual(len(cli.puts[0]),6)
+        self.assertFalse(any(".opf" in n for n in cli.puts[0]))
+        self.assertEqual(m.mega_run(self.db,cli=cli)["confirmed"],1)
+        self.assertEqual(len(cli.puts),1)
+        txt=self.a/(self.a.name+".txt");txt.write_text("changed description")
+        second=m.mega_run(self.db,cli=cli);self.assertEqual(second["confirmed"],1)
+        self.assertEqual(cli.puts[-1],[txt.name])
+        self.assertTrue(any("/Previous versions/" in k and k.endswith(txt.name) for k in cli.nodes))
+        dest=self.a.with_name("Renamed - Author")
+        self.a.rename(dest)
+        for f in dest.iterdir():
+            if f.is_file() and f.name.startswith(self.a.name):f.rename(dest/(dest.name+f.suffix))
+        third=m.mega_run(self.db,cli=cli)
+        self.assertEqual(third["confirmed"],1,third)
+        self.assertEqual(len(cli.puts),2)
+        self.assertTrue(any(k.endswith("/Renamed - Author") for k in cli.nodes))
+        import shutil
+        shutil.rmtree(dest)
+        m.mega_run(self.db,cli=cli)
+        with self.db:self.db.execute("UPDATE mega_books SET missing=?",(int(time.time())-121,))
+        archived=m.mega_run(self.db,cli=cli)
+        self.assertEqual(archived["archived"],1,archived)
+        self.assertTrue(any("/Deleted books/" in k for k in cli.nodes))
+        m.mega_restore(self.db,archived["restore"][0]["key"],cli)
+        self.assertEqual((dest/(dest.name+".txt")).read_text(),"changed description")
+        with self.assertRaises(m.ManagerError):m.mega_restore(self.db,m.mega_status(self.db)["restore"][0]["key"],cli)
+    def test_mega_quota_pause_and_account_guard(self):
+        cli=self.mega_test_ready();cli.limit=10
+        result=m.mega_run(self.db,cli=cli);self.assertEqual(result["runError"],m.MEGA_QUOTA)
+        self.assertEqual(cli.puts,[])
+        cli.limit=10**9;m.dispatch(self.db,{"action":"mega_pause"})
+        self.assertEqual(m.mega_run(self.db,cli=cli)["confirmed"],0)
+        m.mega_connect(self.db,cli);cli.account_id="different"
+        with self.assertRaises(m.ManagerError):m.mega_run(self.db,cli=cli)
+        self.assertEqual(cli.puts,[])
+    def test_mega_unconfirmed_transfer_never_repeated(self):
+        cli=self.mega_test_ready();cli.fail_put=True
+        result=m.mega_run(self.db,cli=cli)
+        self.assertEqual(result["confirmed"],0);self.assertEqual(len(result["errors"]),1)
+        self.assertEqual(result["errors"][0]["error"],m.MEGA_REVIEW)
+        cli.fail_put=False;m.mega_run(self.db,cli=cli)
+        self.assertEqual(len(cli.puts),1)
+    def test_mega_missing_root_and_external_cloud_change(self):
+        cli=self.mega_test_ready();m.mega_run(self.db,cli=cli)
+        cloud=m.mega_status(self.db)["remote"]
+        cli.add(cloud+"/Library/"+str(self.a.relative_to(self.root))+"/unexpected.txt",b"other")
+        (self.a/(self.a.name+".txt")).write_text("new")
+        result=m.mega_run(self.db,cli=cli)
+        self.assertEqual(result["confirmed"],0);self.assertEqual(len(cli.puts),1)
+        self.root.rename(self.base/"Moved")
+        with self.assertRaises(m.ManagerError):m.mega_run(self.db,cli=cli)
+        self.assertTrue(any(k.endswith("unexpected.txt") for k in cli.nodes))
+    def test_mega_cli_quota_and_listing_parsers(self):
+        self.assertEqual(m.mega_quota("USED STORAGE: 100 0.5% of 20000")["free"],19900)
+        raw="FLAGS VERS SIZE DATE NAME\nd--- - - 20261219120203 Folder <H:01234567>\n---- 1 42 20261219120203 Book.pdf <H:abcdefgh>\n"
+        self.assertEqual(m.mega_parse_listing(raw)["Book.pdf"]["size"],42)
+        current="FLAGS VERS SIZE DATE HANDLE NAME\nd--- - - 20261219120203 H:01234567 Folder\n---- 1 42 20261219120203 H:abcdefgh Book.pdf\n"
+        self.assertEqual(m.mega_parse_listing(current),m.mega_parse_listing(raw))
+        with self.assertRaises(m.ManagerError):m.mega_parse_listing(raw+raw)
+        with self.assertRaises(m.ManagerError):m.mega_quota("unknown")
     def tearDown(self):self.db.close();self.tmp.cleanup()
     def find(self,folder=None):
         folder=folder or self.a

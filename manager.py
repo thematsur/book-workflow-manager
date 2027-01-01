@@ -33,7 +33,7 @@ BASE_FORMATS = {"pdf": (".pdf",), "docx": (".docx", ".doc"), "epub": (".epub",),
            "jpg": (".jpg", ".jpeg"), "png": (".png",), "txt": (".txt",)}
 FORMATS = dict(BASE_FORMATS)
 REQUIRED = tuple(BASE_FORMATS)
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 UNCATEGORIZED = "_Uncategorized"
 LANGS = {
  "az": ("az", "aze", "azərbaycan", "azərbaycan dili", "azərbaycanca", "azerbaijani", "azerbaijan", "азербайджанский", "азербайджанские", "azeri", "azərb"),
@@ -347,6 +347,7 @@ def catalog_state(data_dir):
       CREATE TABLE IF NOT EXISTS author_aliases(root TEXT NOT NULL, language TEXT NOT NULL, alias TEXT NOT NULL, canonical TEXT NOT NULL, PRIMARY KEY(root,language,alias));
       CREATE TABLE IF NOT EXISTS operations(id INTEGER PRIMARY KEY, label TEXT, old_path TEXT, new_path TEXT, stamp TEXT, created TEXT, undone INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS publication(site TEXT, book_id TEXT, remote_id TEXT, status TEXT, completed TEXT, fingerprint TEXT, PRIMARY KEY(site,book_id));
+      CREATE TABLE IF NOT EXISTS mega_books(book_key TEXT PRIMARY KEY,path TEXT NOT NULL,handle TEXT NOT NULL,files TEXT NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL,archive TEXT NOT NULL,missing INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS book_state(id TEXT PRIMARY KEY, priority TEXT NOT NULL DEFAULT 'normal', online_id TEXT);
       CREATE TABLE IF NOT EXISTS online_books(id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL, language TEXT NOT NULL);
@@ -2459,6 +2460,468 @@ def author_merge(db,a,apply=False):
         raise ManagerError("Переименование не завершено: "+str(e)+(" — Внимание: "+", ".join(rollback) if rollback else ""))
     return {"count":len(result),"changes":result}
 
+# Optional, local-first MEGA backup. All writes are confined to a newly created,
+# account-bound namespace. No credentials, shared links, rm or sync commands.
+MEGA_COMMANDS=("whoami","df","ls","mkdir","put","mv","get")
+MEGA_HANDLE=re.compile(r"H:[A-Za-z0-9_-]{8}")
+MEGA_NS=re.compile(r"/Book Workflow Manager-[a-f0-9]{12}")
+MEGA_ERROR="MEGA: операция не подтверждена. Проверьте подключение и облачную папку."
+MEGA_REVIEW="MEGA: требуется проверка. Предыдущие версии сохранены; повторная загрузка заблокирована."
+MEGA_QUOTA="MEGA: недостаточно свободного места."
+MEGA_ROOT="MEGA: исходная папка библиотеки изменилась или недоступна."
+MEGA_ACCOUNT="MEGA: аккаунт изменился. Войдите в первоначальный аккаунт."
+MEGA_MISSING="Установите официальный MEGA CMD и войдите в свой аккаунт."
+MEGA_CONFLICT="MEGA: обнаружено совпадение имени или изменение в облаке. Файлы не перезаписаны."
+
+def mega_component(name):
+    name=unicodedata.normalize("NFC",str(name))
+    if (not name or name!=name.strip() or name in (".","..") or
+        any(c in name for c in "/\\*?[]") or any(ord(c)<32 or ord(c)==127 for c in name) or "<H:" in name):
+        raise ManagerError("MEGA: имя файла или папки не поддерживается.")
+    return name
+
+def mega_parts(rel,depth=3):
+    p=PurePosixPath(rel)
+    if p.is_absolute() or len(p.parts)!=depth or any(x.startswith(".") for x in p.parts):
+        raise ManagerError(MEGA_ROOT)
+    return tuple(mega_component(x) for x in p.parts)
+
+def mega_identity(path):
+    st=path.stat()
+    return ":".join(map(str,(st.st_dev,st.st_ino,getattr(st,"st_birthtime",""))))
+
+def mega_quota(text):
+    match=re.search(r"(?m)^\s*USED STORAGE:\s*(\d+)\s+[\d.,]+%\s+of\s+(\d+)\s*$",text)
+    if not match:raise ManagerError("MEGA: не удалось определить объём хранилища.")
+    used,total=map(int,match.groups())
+    if total<=0:raise ManagerError("MEGA: не удалось определить объём хранилища.")
+    return {"used":used,"total":total,"free":max(0,total-used)}
+
+def mega_parse_listing(text):
+    # Current MEGAcmd puts HANDLE before NAME in long listings. Accept the
+    # older suffix form too. Fail closed on unknown or duplicate entries.
+    result={}
+    prefix=r"\s*([d-][a-zA-Z-]{3})\s+([\d>-]+)\s+([\d-]+)\s+(\d{14}) "
+    for line in text.splitlines():
+        if not line.strip() or re.fullmatch(r"\s*FLAGS\s+VERS\s+SIZE\s+DATE\s+(?:HANDLE\s+)?NAME\s*",line):continue
+        current=re.fullmatch(prefix+r"(H:[A-Za-z0-9_-]{8}) (.+)",line)
+        if current:
+            flags,_,n,_,h,name=current.groups()
+        else:
+            old=re.fullmatch(prefix+r"(.+?)\s+<(H:[A-Za-z0-9_-]{8})>\s*",line)
+            if not old:raise ManagerError("MEGA: неизвестный формат списка файлов.")
+            flags,_,n,_,name,h=old.groups()
+        name=unicodedata.normalize("NFC",name)
+        if name in result or (flags[0]=="-" and not n.isdigit()):raise ManagerError(MEGA_CONFLICT)
+        result[name]={"handle":h,"dir":flags[0]=="d","size":int(n) if n.isdigit() else 0}
+    return result
+
+class MegaCLI:
+    def __init__(self):
+        # Prefer the official macOS bundle, not shell aliases or library files.
+        candidates=[Path("/Applications/MEGAcmd.app/Contents/MacOS"),Path.home()/"Applications/MEGAcmd.app/Contents/MacOS",
+                    Path("/usr/local/bin"),Path("/opt/homebrew/bin"),Path("/usr/bin")]
+        self.directory=next((p for p in candidates if all(os.access(str(p/("mega-"+c)),os.X_OK) for c in MEGA_COMMANDS)),None)
+        if self.directory is None:raise ManagerError(MEGA_MISSING)
+    def call(self,command,*args,timeout=60):
+        if command not in MEGA_COMMANDS:raise ManagerError(MEGA_ERROR)
+        env=dict(os.environ);env["PATH"]=str(self.directory)+":/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
+        # No shell expansion, account secrets or raw console logs in the catalog.
+        try:
+            p=subprocess.run([str(self.directory/("mega-"+command)),*map(str,args)],stdin=subprocess.DEVNULL,
+                      stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,timeout=timeout)
+        except (OSError,subprocess.TimeoutExpired):raise ManagerError(MEGA_ERROR)
+        if p.returncode!=0:raise ManagerError(MEGA_ERROR)
+        try:return p.stdout.decode("utf-8",errors="strict")
+        except UnicodeError:raise ManagerError(MEGA_ERROR)
+    def account(self):
+        text=self.call("whoami")
+        m=re.search(r"(?m)^\s*Account e-mail:\s*([^\s@]+@[^\s@]+)\s*$",text)
+        if not m:raise ManagerError(MEGA_MISSING)
+        return hashlib.sha256(m.group(1).lower().encode()).hexdigest()
+    def quota(self):return mega_quota(self.call("df"))
+    def listing(self,path):return mega_parse_listing(self.call("ls","-l","--show-handles","--time-format=%Y%m%d%H%M%S",path))
+    def mkdir(self,path):self.call("mkdir",path)
+    def put(self,paths,handle):
+        if not MEGA_HANDLE.fullmatch(handle):raise ManagerError(MEGA_CONFLICT)
+        self.call("put",*paths,handle,timeout=1800)
+    def move(self,handle,dest):
+        if not MEGA_HANDLE.fullmatch(handle):raise ManagerError(MEGA_CONFLICT)
+        self.call("mv",handle,dest)
+    def get(self,handle,local):
+        if not MEGA_HANDLE.fullmatch(handle):raise ManagerError(MEGA_CONFLICT)
+        self.call("get",handle,str(local),timeout=1800)
+
+class MegaTree:
+    """Resolve by unique exact children, then mutate handles, never patterns."""
+    def __init__(self,cli,config):
+        self.cli,self.config=cli,config
+        self.base=config["remote"]
+        if not MEGA_NS.fullmatch(self.base):raise ManagerError(MEGA_CONFLICT)
+        self.check_account()
+        entry=self.cli.listing("/").get(self.base[1:])
+        if not entry or not entry["dir"] or entry["handle"]!=config["handle"]:raise ManagerError(MEGA_CONFLICT)
+        self.cache={}
+    def check_root(self):
+        self.check_account();self.cache.clear()
+        entry=self.cli.listing("/").get(self.base[1:])
+        if not entry or not entry["dir"] or entry["handle"]!=self.config["handle"]:raise ManagerError(MEGA_CONFLICT)
+    def check_account(self):
+        if self.cli.account()!=self.config["account"]:raise ManagerError(MEGA_ACCOUNT)
+    def path(self,parts):return self.base+("/"+"/".join(mega_component(x) for x in parts) if parts else "")
+    def directory(self,parts,create=False):
+        parts=tuple(parts)
+        if parts in self.cache:return self.cache[parts]
+        if not parts:return self.config["handle"]
+        parent=self.directory(parts[:-1],create)
+        name=mega_component(parts[-1]);entry=self.cli.listing(parent).get(name)
+        if not entry:
+            if not create:raise ManagerError(MEGA_CONFLICT)
+            self.cli.mkdir(self.path(parts))
+            entry=self.cli.listing(parent).get(name)
+        if not entry or not entry["dir"]:raise ManagerError(MEGA_CONFLICT)
+        self.cache[parts]=entry["handle"]
+        return entry["handle"]
+    def fresh_dir(self,parts):
+        parent=self.directory(parts[:-1],True);name=mega_component(parts[-1])
+        if name in self.cli.listing(parent):raise ManagerError(MEGA_CONFLICT)
+        self.cli.mkdir(self.path(parts))
+        entry=self.cli.listing(parent).get(name)
+        if not entry or not entry["dir"] or self.cli.listing(entry["handle"]):raise ManagerError(MEGA_CONFLICT)
+        self.cache[tuple(parts)]=entry["handle"]
+        return entry["handle"]
+    def move(self,handle,source_parent,source_name,dest):
+        # Destination must not exist. Check the exact handle at the source.
+        self.check_account()
+        entry=self.cli.listing(source_parent).get(source_name)
+        if not entry or entry["handle"]!=handle:raise ManagerError(MEGA_CONFLICT)
+        parent=self.directory(dest[:-1],True);name=mega_component(dest[-1])
+        if name in self.cli.listing(parent):raise ManagerError(MEGA_CONFLICT)
+        self.cli.move(handle,self.path(dest))
+        result=self.cli.listing(parent).get(name)
+        if not result or result["handle"]!=handle:raise ManagerError(MEGA_ERROR)
+        # Remove cached old paths (a folder may have moved).
+        self.cache.clear()
+        return result
+
+def mega_config(db):
+    return json.loads(get_setting(db,"mega_config","{}"))
+
+def mega_save(db,k,value):
+    with db:put_setting(db,k,json.dumps(value,ensure_ascii=False))
+
+def mega_data_dir(db):
+    return Path(db.execute("PRAGMA database_list").fetchone()[2]).parent
+
+@contextlib.contextmanager
+def mega_lock(db):
+    import fcntl
+    with (mega_data_dir(db)/"mega.lock").open("a+b") as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise ManagerError("MEGA: операция уже выполняется.")
+        try:yield
+        finally:fcntl.flock(lock,fcntl.LOCK_UN)
+
+def mega_probe(db):
+    cli=MegaCLI()
+    account=cli.account();quota=cli.quota();cfg=mega_config(db)
+    if cfg and account!=cfg["account"]:raise ManagerError(MEGA_ACCOUNT)
+    return {"quota":quota,"connected":bool(cfg),"root":str(root_of(db))}
+
+def mega_connect(db,cli=None):
+    import secrets
+    with mega_lock(db):
+        root=root_of(db);identity=mega_identity(root);cli=cli or MegaCLI();account=cli.account();quota=cli.quota()
+        cfg=mega_config(db)
+        if cfg:
+            if cfg["root"]!=str(root) or cfg["identity"]!=identity:raise ManagerError(MEGA_ROOT)
+            MegaTree(cli,cfg)
+        else:
+            # Fresh namespace: never adopt or write to an existing unrelated folder.
+            remote="/Book Workflow Manager-"+secrets.token_hex(6)
+            if remote[1:] in cli.listing("/"):raise ManagerError(MEGA_CONFLICT)
+            cli.mkdir(remote);entry=cli.listing("/").get(remote[1:])
+            if not entry or not entry["dir"] or cli.listing(entry["handle"]):raise ManagerError(MEGA_ERROR)
+            cfg={"root":str(root),"identity":identity,"account":account,"remote":remote,"handle":entry["handle"]}
+            mega_save(db,"mega_config",cfg)
+        mega_save(db,"mega_quota",quota)
+        with db:put_setting(db,"mega_enabled","1")
+        return mega_status(db)
+
+def mega_status(db):
+    cfg=mega_config(db)
+    rows=[dict(r) for r in db.execute("SELECT * FROM mega_books ORDER BY path")]
+    summary=json.loads(get_setting(db,"mega_summary","{}"))
+    # The actual list remains compact; only errors and restorable confirmed books.
+    errors=[{"key":r["book_key"],"path":r["path"],"error":MEGA_REVIEW if r["state"] in ("blocked","inflight") else r["error"]} for r in rows if r["state"] in ("blocked","inflight","error")]
+    restore=[{"key":r["book_key"],"path":r["path"],"archived":r["state"]=="archived"} for r in rows if r["state"] in ("done","archived") and r["handle"]]
+    return {"connected":bool(cfg),"enabled":get_setting(db,"mega_enabled")=="1","remote":cfg.get("remote",""),
+            "quota":json.loads(get_setting(db,"mega_quota","{}")),"lastSync":get_setting(db,"mega_last"),
+            "confirmed":sum(r["state"]=="done" for r in rows),"archived":sum(r["state"]=="archived" for r in rows),
+            "backupBytes":sum(sum(f["size"] for f in json.loads(r["files"]).values()) for r in rows if r["state"]=="done"),
+            "errors":errors,"restore":restore,**summary}
+
+def mega_root_check(db,cfg):
+    root=root_of(db)
+    if str(root)!=cfg["root"] or mega_identity(root)!=cfg["identity"]:raise ManagerError(MEGA_ROOT)
+    return root
+
+def mega_book_key(b):
+    return b["id"]+":"+b["birth"]
+
+def mega_book_save(db,key,path,handle,files,state,error="",archive="",missing=0):
+    with db:
+        db.execute("""INSERT INTO mega_books(book_key,path,handle,files,state,error,archive,missing) VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(book_key) DO UPDATE SET path=excluded.path,handle=excluded.handle,files=excluded.files,state=excluded.state,error=excluded.error,archive=excluded.archive,missing=excluded.missing""",
+          (key,path,handle,json.dumps(files,ensure_ascii=False),state,error,archive,missing))
+
+def mega_stamp(st):
+    return ":".join(map(str,(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)))
+
+def mega_local_files(root,b,previous):
+    folder=locate(root,b["path"])
+    if mega_identity(folder)!=mega_book_key(b):raise ManagerError(MEGA_ROOT)
+    if locked(folder):raise ManagerError("MEGA: книга открыта для редактирования.")
+    if any(len(v)>1 for v in b["alternatives"].values()):raise ManagerError("MEGA: сначала устраните повторяющиеся файлы.")
+    result={}
+    for info in b["files"].values():
+        if not info:continue
+        path=folder/info["name"];name=mega_component(path.name)
+        if name in result or path.is_symlink():raise ManagerError(MEGA_CONFLICT)
+        st=path.stat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size<=0 or st.st_size!=info["size"] or st.st_mtime_ns!=info["modified"]:
+            raise ManagerError("MEGA: исходный файл изменился. Повторная проверка позже.")
+        stamp=mega_stamp(st);old=previous.get(name,{})
+        digest=old.get("sha") if old.get("stamp")==stamp else hash_file(path).hex()
+        if mega_stamp(path.stat())!=stamp or path.is_symlink():raise ManagerError("MEGA: исходный файл изменился. Повторная проверка позже.")
+        result[name]={"size":st.st_size,"sha":digest,"stamp":stamp,"local":str(path)}
+    if not result:raise ManagerError(MEGA_CONFLICT)
+    return result
+
+def mega_remote_check(tree,parts,handle,files):
+    parent=tree.directory(parts[:-1])
+    entry=tree.cli.listing(parent).get(parts[-1])
+    if not entry or entry["handle"]!=handle or not entry["dir"]:raise ManagerError(MEGA_CONFLICT)
+    children=tree.cli.listing(handle)
+    if set(children)!=set(files):raise ManagerError(MEGA_CONFLICT)
+    for name,f in files.items():
+        if children[name]["dir"] or children[name]["handle"]!=f["handle"] or children[name]["size"]!=f["size"]:
+            raise ManagerError(MEGA_CONFLICT)
+
+def mega_snapshot(local,names,folder):
+    paths=[]
+    for name in names:
+        f=local[name];src=Path(f["local"]);dst=folder/name
+        if src.is_symlink() or mega_stamp(src.stat())!=f["stamp"]:raise ManagerError("MEGA: исходный файл изменился. Повторная проверка позже.")
+        # Copy only the current book's changed files, outside the library.
+        with os.fdopen(os.open(str(src),os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)),"rb") as inp, dst.open("xb") as out:
+            if mega_stamp(os.fstat(inp.fileno()))!=f["stamp"]:raise ManagerError(MEGA_CONFLICT)
+            shutil.copyfileobj(inp,out,1024*1024)
+        if mega_stamp(src.stat())!=f["stamp"] or hash_file(dst).hex()!=f["sha"]:
+            raise ManagerError("MEGA: исходный файл изменился. Повторная проверка позже.")
+        paths.append(dst)
+    return paths
+
+def mega_token():
+    import secrets
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")+"-"+secrets.token_hex(5)
+
+def mega_sync_one(db,tree,root,b,record,quota,audit=False):
+    key=mega_book_key(b);rel=b["path"];parts=("Library",)+mega_parts(rel)
+    old=json.loads(record["files"]) if record else {}
+    handle=record["handle"] if record else ""
+    oldrel=record["path"] if record else rel
+    if record and record["state"] in ("inflight","blocked","archived"):return False
+    local=mega_local_files(root,b,old)
+    # Exact same content and names with an observed stamp update needs no transfer.
+    same=bool(handle) and set(local)==set(old) and all(local[n]["sha"]==old[n]["sha"] for n in local) and oldrel==rel
+    if same:
+        if audit or record["state"]!="done":
+            tree.check_root();mega_remote_check(tree,parts,handle,old)
+        changed=any(old[n]["stamp"]!=f["stamp"] for n,f in local.items())
+        for n,f in local.items():old[n]["stamp"]=f["stamp"]
+        if changed or record["state"]!="done":mega_book_save(db,key,rel,handle,old,"done")
+        return False
+    tree.check_root()
+    if handle:mega_remote_check(tree,("Library",)+mega_parts(oldrel),handle,old)
+    unchanged={n:n for n in local if n in old and local[n]["sha"]==old[n]["sha"]}
+    unused=set(old)-set(unchanged.values());matches=dict(unchanged)
+    for n,f in local.items():
+        if n in matches:continue
+        choices=[o for o in unused if old[o]["sha"]==f["sha"] and old[o]["size"]==f["size"] and o not in local]
+        if len(choices)==1:matches[n]=choices[0];unused.remove(choices[0])
+    uploads=[n for n in local if n not in matches]
+    need=sum(local[n]["size"] for n in uploads)
+    if need>quota["free"]:raise ManagerError(MEGA_QUOTA)
+    # The durable inflight marker precedes every remote mutation. A lost reply
+    # cannot silently create duplicates or overwrite an unverified node.
+    with tempfile.TemporaryDirectory(prefix="bwm-mega-",dir=str(mega_data_dir(db))) as tmp:
+        paths=mega_snapshot(local,uploads,Path(tmp))
+        mega_root_check(db,tree.config);tree.check_root()
+        if not handle:
+            parent=tree.directory(parts[:-1],True)
+            if parts[-1] in tree.cli.listing(parent):raise ManagerError(MEGA_CONFLICT)
+        mega_book_save(db,key,oldrel,handle,old,"inflight")
+        try:
+            if not handle:
+                handle=tree.fresh_dir(parts)
+                mega_book_save(db,key,rel,handle,{},"inflight")
+                tree.cli.put(paths,handle)
+                children=tree.cli.listing(handle)
+                if set(children)!=set(local):raise ManagerError(MEGA_ERROR)
+                result={}
+                for n,f in local.items():
+                    e=children[n]
+                    if e["dir"] or e["size"]!=f["size"]:raise ManagerError(MEGA_ERROR)
+                    result[n]={"sha":f["sha"],"stamp":f["stamp"],"size":f["size"],"handle":e["handle"]}
+            else:
+                staged={}
+                if uploads:
+                    stage_parts=("Staging",mega_token());stage=tree.fresh_dir(stage_parts)
+                    tree.cli.put(paths,stage);staged=tree.cli.listing(stage)
+                    if set(staged)!=set(uploads) or any(staged[n]["dir"] or staged[n]["size"]!=local[n]["size"] for n in uploads):
+                        raise ManagerError(MEGA_ERROR)
+                if mega_parts(oldrel)!=mega_parts(rel):
+                    oldparts=("Library",)+mega_parts(oldrel)
+                    tree.move(handle,tree.directory(oldparts[:-1]),oldparts[-1],parts)
+                    mega_book_save(db,key,rel,handle,old,"inflight")
+                # Superseded/removed files go to a unique historical folder, never rm.
+                if unused:
+                    history=("Previous versions",mega_token())+mega_parts(oldrel)
+                    tree.directory(history,True)
+                    for n in sorted(unused):tree.move(old[n]["handle"],handle,n,history+(n,))
+                result={}
+                for n,src in matches.items():
+                    e=old[src]
+                    if n!=src:tree.move(e["handle"],handle,src,parts+(n,))
+                    result[n]={"sha":local[n]["sha"],"stamp":local[n]["stamp"],"size":local[n]["size"],"handle":e["handle"]}
+                for n in uploads:
+                    e=staged[n];tree.move(e["handle"],stage,n,parts+(n,))
+                    result[n]={"sha":local[n]["sha"],"stamp":local[n]["stamp"],"size":local[n]["size"],"handle":e["handle"]}
+            mega_remote_check(tree,parts,handle,result)
+            mega_book_save(db,key,rel,handle,result,"done")
+            quota["free"]=max(0,quota["free"]-need)
+            return True
+        except Exception:
+            # Preserve the last known record plus all copies in the cloud.
+            # Do not retry a possibly committed put or move.
+            with db:db.execute("UPDATE mega_books SET state='blocked',error=? WHERE book_key=?",(MEGA_REVIEW,key))
+            raise ManagerError(MEGA_REVIEW)
+
+def mega_run(db,progress=None,cli=None,audit=False):
+    with mega_lock(db):
+        cfg=mega_config(db)
+        if not cfg or get_setting(db,"mega_enabled")!="1":return mega_status(db)
+        root=mega_root_check(db,cfg);cli=cli or MegaCLI();tree=MegaTree(cli,cfg);quota=cli.quota()
+        mega_save(db,"mega_quota",quota)
+        catalog=scan(db)
+        if catalog["errors"]:raise ManagerError("MEGA: неполное сканирование. Изменения в облаке остановлены.")
+        records={r["book_key"]:dict(r) for r in db.execute("SELECT * FROM mega_books")}
+        books=catalog["books"];keys={mega_book_key(b) for b in books}
+        if len(keys)!=len(books):raise ManagerError(MEGA_CONFLICT)
+        ready_books=[b for b in books if b["ready"]]
+        total=len(ready_books);processed=uploaded=errors=0
+        mega_save(db,"mega_summary",{"readyCount":total,"processed":0,"pending":total,"runError":""})
+        parent_pid=os.getppid()
+        def running():
+            return get_setting(db,"mega_enabled")=="1" and os.getppid()==parent_pid and get_setting(db,"root")==str(root)
+        for i,b in enumerate(ready_books):
+            if not running():break
+            key=mega_book_key(b);record=records.get(key);mega_root_check(db,cfg)
+            try:
+                if record and record["state"] in ("blocked","inflight"):
+                    errors+=1
+                elif record and record["state"]=="archived":
+                    # Reappeared folder with the same inode: preserve archived copy.
+                    errors+=1
+                else:
+                    if mega_sync_one(db,tree,root,b,record,quota,audit):uploaded+=1
+            except (OSError,ManagerError) as exc:
+                errors+=1
+                if str(exc)==MEGA_QUOTA:
+                    mega_save(db,"mega_summary",{"readyCount":total,"processed":processed,"pending":total-processed,"runError":MEGA_QUOTA})
+                    break
+                current=db.execute("SELECT state FROM mega_books WHERE book_key=?",(key,)).fetchone()
+                if not current or current["state"] not in ("blocked","inflight"):
+                    old=json.loads(record["files"]) if record else {}
+                    mega_book_save(db,key,record["path"] if record else b["path"],record["handle"] if record else "",old,"error",str(exc) if isinstance(exc,ManagerError) else MEGA_ERROR)
+            processed+=1
+            if progress:progress(dict(type="mega",processed=processed,total=total,uploaded=uploaded,errors=errors,book=b["title"]))
+            mega_save(db,"mega_summary",{"readyCount":total,"processed":processed,"pending":total-processed,"runError":""})
+        # Missing books are archived only after two healthy scans at least 120s apart.
+        # A missing mount, empty catalog, or mass disappearance never triggers moves.
+        absent=[r for k,r in records.items() if k not in keys and r["state"]=="done"]
+        if running() and processed==total and books and len(absent)<=max(3,min(20,len(records)//10)):
+            for r in absent:
+                if not running():break
+                mega_root_check(db,cfg);key=r["book_key"];oldparts=mega_parts(r["path"])
+                candidate=root.joinpath(*PurePosixPath(r["path"]).parts)
+                # A missing entire parent or a symlink is ambiguous, not a deletion.
+                if not candidate.parent.is_dir() or any(p.is_symlink() for p in (candidate,candidate.parent,candidate.parent.parent)) or os.path.lexists(str(candidate)):
+                    continue
+                if not r["missing"]:
+                    with db:db.execute("UPDATE mega_books SET missing=? WHERE book_key=?",(int(time.time()),key))
+                    continue
+                if time.time()-r["missing"]<120:continue
+                try:
+                    tree.check_root()
+                    files=json.loads(r["files"]);src=("Library",)+oldparts
+                    mega_remote_check(tree,src,r["handle"],files)
+                    dest=("Deleted books",mega_token())+oldparts
+                    tree.directory(dest[:-1],True)
+                    mega_book_save(db,key,r["path"],r["handle"],files,"inflight",archive="/".join(dest))
+                    tree.move(r["handle"],tree.directory(src[:-1]),src[-1],dest)
+                    mega_book_save(db,key,r["path"],r["handle"],files,"archived",archive="/".join(dest))
+                except (OSError,ManagerError):
+                    with db:db.execute("UPDATE mega_books SET state='blocked',error=? WHERE book_key=?",(MEGA_REVIEW,key))
+        # Reset absence observations whenever the original identity is present.
+        with db:
+            db.executemany("UPDATE mega_books SET missing=0 WHERE book_key=?",[(k,) for k in keys])
+            put_setting(db,"mega_last",now())
+        try:mega_save(db,"mega_quota",cli.quota())
+        except ManagerError:pass
+        return mega_status(db)
+
+def mega_restore(db,key,cli=None):
+    with mega_lock(db):
+        cfg=mega_config(db)
+        if not cfg:raise ManagerError(MEGA_MISSING)
+        root=mega_root_check(db,cfg);cli=cli or MegaCLI();tree=MegaTree(cli,cfg)
+        r=db.execute("SELECT * FROM mega_books WHERE book_key=?",(key,)).fetchone()
+        if not r or r["state"] not in ("done","archived"):raise ManagerError(MEGA_CONFLICT)
+        files=json.loads(r["files"])
+        parts=tuple(mega_component(x) for x in r["archive"].split("/")) if r["state"]=="archived" else ("Library",)+mega_parts(r["path"])
+        if parts[0] not in ("Library","Deleted books"):raise ManagerError(MEGA_CONFLICT)
+        mega_remote_check(tree,parts,r["handle"],files)
+        target=locate(root,r["path"],exists=False)
+        if os.path.lexists(str(target)):raise ManagerError("MEGA: папка книги уже существует. Восстановление не перезаписывает файлы.")
+        parent=target.parent
+        # Parent path may have been deleted. Recreate only within the chosen root.
+        parent.mkdir(parents=True,exist_ok=True)
+        locate(root,str(parent.relative_to(root)),depth=2)
+        with tempfile.TemporaryDirectory(prefix=".bwm-mega-restore-",dir=str(parent)) as d:
+            cli.get(r["handle"],d)
+            children=list(Path(d).iterdir())
+            if len(children)!=1 or children[0].is_symlink() or not children[0].is_dir():raise ManagerError(MEGA_ERROR)
+            folder=children[0];actual={mega_component(p.name):p for p in folder.iterdir()}
+            if set(actual)!=set(files) or len(list(folder.iterdir()))!=len(actual):raise ManagerError(MEGA_ERROR)
+            for n,f in files.items():
+                p=actual[n]
+                if p.is_symlink() or not p.is_file() or p.stat().st_size!=f["size"] or hash_file(p).hex()!=f["sha"]:raise ManagerError(MEGA_ERROR)
+            mega_root_check(db,cfg);locate(root,r["path"],exists=False)
+            if os.path.lexists(str(target)):raise ManagerError(MEGA_CONFLICT)
+            if sys.platform=="darwin":rename_exclusive(folder,target)
+            else:os.rename(folder,target) # tests only; native release uses exclusive rename
+        if r["state"]=="archived":
+            # Keep the archival record even if the filesystem happens to reuse an inode.
+            with db:db.execute("UPDATE mega_books SET book_key=? WHERE book_key=?",("archive:"+mega_token(),key))
+        if r["state"]=="done":
+            # A restored active book now has a new inode. Keep its cloud link.
+            restored=mega_identity(target)
+            with db:db.execute("UPDATE mega_books SET book_key=?,missing=0 WHERE book_key=?",(restored,key))
+        return {"path":r["path"]}
+
+
 def sync_progress(payload):
     # Only JSON progress metadata, never session headers, file contents or URLs.
     print(json.dumps({"progressEvent":payload},ensure_ascii=False),flush=True)
@@ -2467,6 +2930,20 @@ def sync_progress(payload):
 def dispatch(db,a):
     load_formats(db)
     action=a.get("action")
+    if action=="mega_status":return mega_status(db)
+    if action=="mega_probe":return mega_probe(db)
+    if action=="mega_connect":return mega_connect(db)
+    if action=="mega_pause":
+        with db:put_setting(db,"mega_enabled","0")
+        return mega_status(db)
+    if action=="mega_run":
+        try:return mega_run(db,sync_progress if a.get("emitProgress") else None,audit=bool(a.get("audit")))
+        except (OSError,ManagerError) as exc:
+            summary=json.loads(get_setting(db,"mega_summary","{}"))
+            summary["runError"]=str(exc) if isinstance(exc,ManagerError) else MEGA_ERROR
+            mega_save(db,"mega_summary",summary)
+            raise
+    if action=="mega_restore":return mega_restore(db,a.get("key",""))
     if action=="mockup_settings":return mockup_settings(db)
     if action=="import_mockup_template":return import_mockup_template(db,a.get("source",""))
     if action=="required_formats":
@@ -2642,10 +3119,11 @@ def localized_result(result,language):
         if b.get("epubCheck") and b["epubCheck"].get("error"): b["epubCheck"]["error"]=translate(b["epubCheck"]["error"],language)
     if "book" in result: book(result["book"])
     for b in result.get("books",[]):book(b)
-    for failure in result.get("failures",[])+result.get("items",[])+result.get("results",[]):
+    for failure in result.get("failures",[])+result.get("items",[])+result.get("results",[])+result.get("errors",[]):
         if isinstance(failure,dict):
             for field in ("error","reason"):
                 if failure.get(field):failure[field]=translate(failure[field],language)
+    if result.get("runError"):result["runError"]=translate(result["runError"],language)
     if result.get("actual") and result.get("issue"):result["issue"]=translate(result["issue"],language)
     return result
 
